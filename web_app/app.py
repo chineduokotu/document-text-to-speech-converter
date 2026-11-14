@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """
-Text-to-Speech Web Application
+Text-to-Speech Web Application (Modernized)
 
-Flask web app that provides a mobile-friendly interface for the TTS automation tool.
+Flask web app that provides a mobile-friendly interface for the TTS automation tool,
+featuring:
+1. Multi-tier TTS (OpenAI, ElevenLabs, gTTS, pyttsx3)
+2. Intelligent PDF processing (PyMuPDF with exact page tracking and diagram detection)
+3. AI Study Companion (chapter summaries, visual figure narration, conversational Q&A)
 """
 
 import os
@@ -11,96 +15,69 @@ from pathlib import Path
 import tempfile
 import threading
 import time
-from flask import Flask, render_template, request, jsonify, send_file, session, redirect, url_for
-from werkzeug.utils import secure_filename
 import uuid
+from flask import Flask, render_template, request, jsonify, send_file, session
+from werkzeug.utils import secure_filename
+from dotenv import load_dotenv
+
+# Load environment variables (.env)
+load_dotenv()
 
 # Add parent src directory to path
-sys.path.append(str(Path(__file__).parent.parent / "src"))
+SRC_DIR = Path(__file__).parent.parent / "src"
+sys.path.append(str(SRC_DIR))
 
-# Try to use gTTS (free, no API keys), fallback to pyttsx3 if not available
-try:
-    from gtts_engine import GTTSEngine
-    TTSEngine = GTTSEngine
-    print("✅ Using gTTS (free Google Text-to-Speech - no API keys needed!)")
-except ImportError as e:
-    print(f"⚠️ gTTS not available ({e}), falling back to pyttsx3")
-    try:
-        from tts_engine import TTSEngine
-        print("✅ Using pyttsx3 (offline Text-to-Speech)")
-    except ImportError:
-        print("❌ No TTS engines available - app will work without voice")
-        TTSEngine = None
-
+# Core imports
+from modern_tts_engine import ModernTTSEngine
+from pdf_analyzer import IntelligentPDFAnalyzer
+from study_companion import StudyCompanion
 from document_readers import UniversalDocumentReader
 from config_manager import ConfigManager
 
 # Initialize Flask app
 app = Flask(__name__)
-app.secret_key = os.environ.get('SECRET_KEY', 'dev-key-change-in-production')
-app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max file size
+app.secret_key = os.environ.get('SECRET_KEY', 'dev-key-tts-companion-2026')
+app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # 32MB max file size
 app.config['UPLOAD_FOLDER'] = Path(__file__).parent / 'uploads'
-
-# Ensure upload directory exists
 app.config['UPLOAD_FOLDER'].mkdir(exist_ok=True)
 
-# Global instances
-tts_engine = None
+# Global services
+tts_engine = ModernTTSEngine()
+pdf_analyzer = IntelligentPDFAnalyzer()
+study_companion = StudyCompanion()
 document_reader = UniversalDocumentReader()
 config_manager = ConfigManager()
 
-# Allowed file extensions
 ALLOWED_EXTENSIONS = {'.txt', '.pdf', '.docx', '.pptx'}
 
-# Store audio files temporarily (in production, use Redis or database)
+# Active in-memory session caches (PostgreSQL/Redis in production)
 audio_files = {}
 processing_status = {}
-
-
-def init_tts_engine():
-    """Initialize TTS engine on first use."""
-    global tts_engine
-    if tts_engine is None:
-        try:
-            tts_engine = TTSEngine()
-            print("✅ TTS Engine initialized successfully")
-            return True
-        except Exception as e:
-            print(f"⚠️ TTS Engine initialization failed: {e}")
-            print("📝 Document processing will still work without TTS")
-            tts_engine = None  # Explicitly set to None to indicate no TTS
-            return False
-    return True
+analyzed_documents = {}  # doc_id -> AnalyzedDocument
 
 
 def allowed_file(filename):
-    """Check if file extension is allowed."""
     return Path(filename).suffix.lower() in ALLOWED_EXTENSIONS
 
 
 def cleanup_old_files():
-    """Clean up old uploaded and audio files (run periodically)."""
     current_time = time.time()
-    
-    # Clean up uploads older than 1 hour
     for file_path in app.config['UPLOAD_FOLDER'].glob('*'):
-        if current_time - file_path.stat().st_mtime > 3600:  # 1 hour
+        if current_time - file_path.stat().st_mtime > 3600:
             try:
                 file_path.unlink()
-            except:
+            except Exception:
                 pass
-    
-    # Clean up old audio files from memory
+
     to_remove = []
     for task_id, info in audio_files.items():
-        if current_time - info.get('created', 0) > 3600:  # 1 hour
+        if current_time - info.get('created', 0) > 3600:
             to_remove.append(task_id)
             if info.get('file_path') and Path(info['file_path']).exists():
                 try:
                     Path(info['file_path']).unlink()
-                except:
+                except Exception:
                     pass
-    
     for task_id in to_remove:
         audio_files.pop(task_id, None)
         processing_status.pop(task_id, None)
@@ -108,119 +85,69 @@ def cleanup_old_files():
 
 @app.route('/')
 def index():
-    """Main page."""
-    # Try to initialize TTS, but don't fail if it doesn't work
-    init_tts_engine()
-
-    # Always show the main page - TTS is optional
+    cleanup_old_files()
     return render_template('index.html')
 
 
 @app.route('/api/voices')
 def get_voices():
-    """API endpoint to get available voices."""
-    if not init_tts_engine() or tts_engine is None:
-        return jsonify({
-            'voices': [],
-            'message': 'TTS not configured - using default voice settings'
-        }), 200
-
+    """Return available voices from the multi-tier TTS engine."""
     try:
         voices = tts_engine.get_available_voices()
-        return jsonify({'voices': voices})
+        return jsonify({
+            'provider': tts_engine.provider,
+            'voices': voices
+        })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/api/settings', methods=['GET', 'POST'])
-def settings():
-    """API endpoint for settings management."""
-    if request.method == 'GET':
-        # Get current settings
-        if 'settings' not in session:
-            session['settings'] = config_manager.get_default_settings()
-        return jsonify(session['settings'])
-    
-    elif request.method == 'POST':
-        # Update settings
-        try:
-            settings = request.get_json()
-            session['settings'] = settings
-            return jsonify({'success': True})
-        except Exception as e:
-            return jsonify({'error': str(e)}), 400
-
-
 @app.route('/api/speak', methods=['POST'])
 def speak_text():
-    """API endpoint to convert text to speech."""
-    if not init_tts_engine() or tts_engine is None:
-        return jsonify({
-            'error': 'TTS engine not available',
-            'message': 'Text-to-speech is not configured. Document processing still works perfectly!'
-        }), 200  # Return 200 instead of 500 to not break the app
-
+    """Synthesize text using ModernTTSEngine."""
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
         text = data.get('text', '').strip()
+        voice = data.get('voice')
+        speed = float(data.get('speed', 1.0))
+        provider = data.get('provider')
 
         if not text:
             return jsonify({'error': 'No text provided'}), 400
 
-        # Apply user settings with safety checks
-        settings = session.get('settings', config_manager.get_default_settings())
-
-        # Ensure settings are not None
-        if settings is None:
-            settings = config_manager.get_default_settings()
-
-        # Clean up settings to remove any None values
-        clean_settings = {}
-        for key, value in settings.items():
-            if value is not None:
-                clean_settings[key] = value
-
-        print(f"Applying settings: {clean_settings}")  # Debug logging
-        tts_engine.apply_settings(clean_settings)
-
-        # Generate unique task ID
         task_id = str(uuid.uuid4())
-
-        # Start background processing
-        processing_status[task_id] = {'status': 'processing', 'progress': 0}
+        processing_status[task_id] = {'status': 'processing', 'progress': 10}
 
         def process_speech():
             try:
-                print(f"Starting speech processing for task {task_id}")  # Debug logging
-                # Create temporary file for audio
-                with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as temp_file:
-                    temp_path = temp_file.name
-                print(f"Created temp file: {temp_path}")  # Debug logging
+                temp_file = tempfile.NamedTemporaryFile(suffix='.mp3', delete=False)
+                temp_path = temp_file.name
+                temp_file.close()
 
-                processing_status[task_id]['progress'] = 50
+                processing_status[task_id]['progress'] = 40
 
-                # Generate speech
-                print("Calling tts_engine.save_to_file...")  # Debug logging
-                success = tts_engine.save_to_file(text, temp_path)
-                print(f"save_to_file returned: {success}")  # Debug logging
+                active_engine = tts_engine
+                if provider and provider != tts_engine.provider:
+                    active_engine = ModernTTSEngine(provider=provider)
 
-                if success:
-                    audio_files[task_id] = {
-                        'file_path': temp_path,
-                        'created': time.time(),
-                        'filename': 'speech.mp3'
-                    }
-                    processing_status[task_id] = {'status': 'completed', 'progress': 100}
-                    print("Speech processing completed successfully")  # Debug logging
-                else:
-                    processing_status[task_id] = {'status': 'error', 'error': 'Failed to generate speech'}
-                    print("Speech processing failed")  # Debug logging
+                print(f"[Speak API] Generating with provider={active_engine.provider}, voice={voice}")
+                active_engine.synthesize(
+                    text=text,
+                    output_file=temp_path,
+                    voice=voice,
+                    speed=speed,
+                )
+
+                audio_files[task_id] = {
+                    'file_path': temp_path,
+                    'created': time.time(),
+                    'filename': 'speech.mp3'
+                }
+                processing_status[task_id] = {'status': 'completed', 'progress': 100}
 
             except Exception as e:
-                print(f"Speech processing error: {e}")  # Debug logging
                 processing_status[task_id] = {'status': 'error', 'error': str(e)}
 
-        # Start processing in background
         thread = threading.Thread(target=process_speech)
         thread.daemon = True
         thread.start()
@@ -228,158 +155,159 @@ def speak_text():
         return jsonify({'task_id': task_id, 'status': 'processing'})
 
     except Exception as e:
-        print(f"Speak text error: {e}")  # Debug logging
         return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
-    """API endpoint to upload and process files."""
+    """Upload and process document. Uses PyMuPDF analyzer for PDFs."""
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
-    
+
     file = request.files['file']
-    if file.filename == '':
+    if not file or file.filename == '':
         return jsonify({'error': 'No file selected'}), 400
-    
+
     if not allowed_file(file.filename):
-        return jsonify({'error': 'File type not supported. Supported: TXT, PDF, DOCX, PPTX'}), 400
-    
+        return jsonify({'error': 'Supported file types: TXT, PDF, DOCX, PPTX'}), 400
+
     try:
-        # Save uploaded file
         filename = secure_filename(file.filename)
-        unique_filename = f"{uuid.uuid4()}_{filename}"
-        file_path = app.config['UPLOAD_FOLDER'] / unique_filename
+        doc_id = str(uuid.uuid4())
+        file_path = app.config['UPLOAD_FOLDER'] / f"{doc_id}_{filename}"
         file.save(file_path)
-        
-        # Extract text from file
+
+        # PDF intelligent extraction with page tracking & diagrams
+        if file_path.suffix.lower() == '.pdf':
+            doc_analysis = pdf_analyzer.analyze(file_path)
+            analyzed_documents[doc_id] = doc_analysis
+
+            pages_data = [
+                {
+                    'page_number': p.page_number,
+                    'text': p.text,
+                    'word_count': p.word_count,
+                    'diagram_count': len(p.visual_elements)
+                }
+                for p in doc_analysis.pages
+            ]
+
+            sections_data = [
+                {
+                    'title': s.title,
+                    'start_page': s.start_page,
+                    'end_page': s.end_page,
+                    'section_type': s.section_type,
+                    'word_count': s.word_count,
+                    'diagram_count': s.diagram_count,
+                }
+                for s in doc_analysis.sections
+            ]
+
+            full_text = doc_analysis.get_full_narration_text(include_diagram_narration=False)
+
+            return jsonify({
+                'success': True,
+                'doc_id': doc_id,
+                'is_pdf': True,
+                'filename': filename,
+                'total_pages': doc_analysis.total_pages,
+                'total_words': doc_analysis.total_words,
+                'pages': pages_data,
+                'sections': sections_data,
+                'text': full_text
+            })
+
+        # Non-PDF documents fallback
         content = document_reader.read_file(file_path)
-        
         if not content:
-            file_path.unlink()  # Clean up failed file
             return jsonify({'error': 'Could not extract text from file'}), 400
-        
-        # Clean up uploaded file after extraction
-        file_path.unlink()
-        
+
         return jsonify({
             'success': True,
-            'text': content,
+            'doc_id': doc_id,
+            'is_pdf': False,
             'filename': filename,
+            'text': content,
             'length': len(content)
         })
-        
+
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/api/url', methods=['POST'])
-def process_url():
-    """API endpoint to process web URLs."""
+@app.route('/api/study/summarize', methods=['POST'])
+def generate_summary():
+    """AI Study Companion endpoint to generate chapter/document summary."""
     try:
-        data = request.get_json()
-        url = data.get('url', '').strip()
-        
-        if not url:
-            return jsonify({'error': 'No URL provided'}), 400
-        
-        # Add protocol if missing
-        if not url.startswith(('http://', 'https://')):
-            url = 'https://' + url
-        
-        content = document_reader.read_url(url)
-        
-        if not content:
-            return jsonify({'error': 'Could not extract content from URL'}), 400
-        
-        return jsonify({
-            'success': True,
-            'text': content,
-            'url': url,
-            'length': len(content)
-        })
-        
+        data = request.get_json() or {}
+        text = data.get('text', '').strip()
+        title = data.get('title', 'Document')
+
+        if not text:
+            return jsonify({'error': 'No text provided for summary'}), 400
+
+        result = study_companion.generate_chapter_summary(title=title, text=text)
+        return jsonify({'success': True, 'result': result})
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/study/ask', methods=['POST'])
+def ask_document():
+    """AI Study Companion endpoint to ask questions during playback."""
+    try:
+        data = request.get_json() or {}
+        question = data.get('question', '').strip()
+        context = data.get('context', '').strip()
+
+        if not question:
+            return jsonify({'error': 'No question provided'}), 400
+
+        answer = study_companion.ask_document(document_context=context, question=question)
+        return jsonify({'success': True, 'answer': answer})
+
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 
 @app.route('/api/status/<task_id>')
 def get_status(task_id):
-    """API endpoint to check processing status."""
-    status = processing_status.get(task_id, {'status': 'not_found'})
-    return jsonify(status)
+    return jsonify(processing_status.get(task_id, {'status': 'not_found'}))
 
 
 @app.route('/api/download/<task_id>')
 def download_audio(task_id):
-    """API endpoint to download generated audio."""
     if task_id not in audio_files:
         return jsonify({'error': 'Audio file not found'}), 404
-    
+
     file_info = audio_files[task_id]
-    file_path = file_info['file_path']
-    
-    if not Path(file_path).exists():
-        return jsonify({'error': 'Audio file no longer available'}), 404
-    
     return send_file(
-        file_path,
+        file_info['file_path'],
         as_attachment=True,
-        download_name=file_info.get('filename', 'speech.wav'),
-        mimetype='audio/wav'
+        download_name=file_info['filename'],
+        mimetype='audio/mpeg'
     )
 
 
-@app.route('/settings')
-def settings_page():
-    """Settings page."""
-    if not init_tts_engine():
-        return render_template('error.html', error="Failed to initialize TTS engine")
-    
-    return render_template('settings.html')
+@app.route('/api/stream/<task_id>')
+def stream_audio(task_id):
+    if task_id not in audio_files:
+        return jsonify({'error': 'Audio file not found'}), 404
 
-
-@app.route('/about')
-def about():
-    """About page."""
-    return render_template('about.html')
-
-
-@app.errorhandler(404)
-def not_found(error):
-    """404 error handler."""
-    return render_template('error.html', error="Page not found"), 404
-
-
-@app.errorhandler(500)
-def internal_error(error):
-    """500 error handler."""
-    return render_template('error.html', error="Internal server error"), 500
-
-
-@app.errorhandler(413)
-def file_too_large(error):
-    """413 error handler for file too large."""
-    return jsonify({'error': 'File too large. Maximum size is 16MB.'}), 413
-
-
-# Cleanup task (run periodically) - Flask 2.0+ compatible
-def setup_cleanup():
-    """Setup periodic cleanup."""
-    def cleanup_worker():
-        while True:
-            time.sleep(3600)  # Clean up every hour
-            cleanup_old_files()
-
-    cleanup_thread = threading.Thread(target=cleanup_worker)
-    cleanup_thread.daemon = True
-    cleanup_thread.start()
-
-# Start cleanup on app context
-with app.app_context():
-    setup_cleanup()
+    response = send_file(
+        audio_files[task_id]['file_path'],
+        mimetype='audio/mpeg',
+        as_attachment=False
+    )
+    # Prevent browser audio element from caching previous speech
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
 
 
 if __name__ == '__main__':
-    # Development server
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=True)

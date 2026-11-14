@@ -1,221 +1,186 @@
 {% extends "base.html" %}
 
 {% block content %}
-<!-- Main Tab Content -->
+<!-- Main Reader & Audio Studio -->
 <div id="main-tab" class="tab-content active">
-    <!-- Text Input Card -->
+    <!-- Document Upload & Input Card -->
     <div class="card">
         <div class="card-header">
-            <h3>📝 Text Input</h3>
+            <h3>Document Ingestion</h3>
+            <span id="file-info" class="file-info">No document loaded</span>
         </div>
         <div class="card-body">
-            <!-- Direct text input -->
+            <!-- Modern Drag & Drop Zone -->
             <div class="form-group">
-                <label for="text-input" class="form-label">Enter text to convert to speech:</label>
+                <label for="file-input" id="file-input-button" class="file-upload-zone">
+                    <input type="file" id="file-input" class="file-input" accept=".txt,.pdf,.docx,.pptx">
+                    <i data-lucide="upload-cloud" style="width: 32px; height: 32px; color: var(--primary-blue);"></i>
+                    <div class="file-upload-title">Click to upload or drag & drop</div>
+                    <div class="file-upload-subtitle">PDF (with layout & diagram parsing), DOCX, PPTX, or TXT</div>
+                </label>
+            </div>
+
+            <!-- PDF Chapter / Section Navigation Dropdown -->
+            <div id="pdf-section-container" class="section-panel hidden">
+                <label for="section-select" class="form-label" style="font-weight: 600; color: var(--primary-blue);">
+                    <i data-lucide="layers" style="width: 15px; height: 15px; vertical-align: text-bottom;"></i> Jump to Chapter / Section
+                </label>
+                <select id="section-select" class="form-control">
+                    <option value="">Select Chapter / Section...</option>
+                </select>
+                <div id="section-meta-badge" style="margin-top: 0.4rem; font-size: 0.8rem; color: var(--text-secondary);"></div>
+            </div>
+
+            <!-- Page Navigation Bar -->
+            <div id="pdf-navigation-container" class="page-nav-bar hidden">
+                <div class="page-indicator" id="page-indicator">Page: 1 / 1</div>
+                <div style="display: flex; gap: 0.5rem; align-items: center;">
+                    <span id="page-diagram-badge" style="font-size: 0.825rem; color: var(--primary-blue); font-weight: 500;"></span>
+                    <button id="prev-page-btn" class="btn btn-secondary btn-sm" type="button">
+                        <i data-lucide="chevron-left" style="width: 14px; height: 14px;"></i> Prev
+                    </button>
+                    <button id="next-page-btn" class="btn btn-secondary btn-sm" type="button">
+                        Next <i data-lucide="chevron-right" style="width: 14px; height: 14px;"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Text Content Area -->
+            <div class="form-group">
+                <label for="text-input" class="form-label">Active Text for Voice Synthesis</label>
                 <textarea 
                     id="text-input" 
                     class="form-control" 
-                    placeholder="Type or paste your text here..."
-                    rows="6"
+                    placeholder="Upload a PDF above to extract chapters and pages, or paste text directly..."
+                    rows="9"
                 ></textarea>
                 <div id="text-counter" class="text-counter">0 characters</div>
-            </div>
-            
-            <!-- File upload -->
-            <div class="form-group">
-                <label class="form-label">📄 Upload Document (PDF, DOCX, PPTX, TXT):</label>
-                <div class="file-input-wrapper">
-                    <input type="file" id="file-input" class="file-input" accept=".txt,.pdf,.docx,.pptx">
-                    <div id="file-input-button" class="file-input-button">
-                        📁 Choose File or Drag & Drop
-                    </div>
-                </div>
-                <div id="file-info" class="file-info">No file selected</div>
-            </div>
-            
-            <!-- URL input -->
-            <div class="form-group">
-                <label for="url-input" class="form-label">🌐 Or enter a website URL:</label>
-                <div class="flex gap-1">
-                    <input 
-                        type="url" 
-                        id="url-input" 
-                        class="form-control" 
-                        placeholder="https://example.com"
-                        style="flex: 1;"
-                    >
-                    <button id="process-url-btn" class="btn btn-secondary" type="button">
-                        Load
-                    </button>
-                </div>
             </div>
         </div>
     </div>
     
-    <!-- Controls Card -->
+    <!-- Audio Studio & Synthesis Card -->
     <div class="card">
         <div class="card-header">
-            <h3>🎛️ Controls</h3>
+            <h3>Voice Synthesis Studio</h3>
+            <span id="provider-badge" class="badge">Checking voices...</span>
         </div>
         <div class="card-body">
-            <!-- Progress indicator -->
-            <div id="progress-container" class="hidden">
-                <div class="progress">
-                    <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
-                </div>
-                <div id="status-text" class="text-center mb-2">Processing...</div>
+            <div class="form-group">
+                <label for="voice-select" class="form-label">Voice Model</label>
+                <select id="voice-select" class="form-control">
+                    <option value="">Loading available voices...</option>
+                </select>
             </div>
 
-            <!-- Audio Player (shown when processing completes) -->
-            <div id="audio-player-container" class="hidden">
-                <div class="audio-player">
-                    <h4>🎵 Audio Ready!</h4>
-                    <audio id="audio-player" controls preload="none">
-                        Your browser does not support the audio element.
-                    </audio>
-                    <div class="audio-controls">
-                        <button id="play-btn" class="btn btn-primary">▶️ Play</button>
-                        <button id="download-btn" class="btn btn-success">📥 Download</button>
+            <!-- Progress bar -->
+            <div id="progress-container" class="progress-container hidden">
+                <div class="progress-track">
+                    <div id="progress-bar" class="progress-fill" style="width: 0%"></div>
+                </div>
+                <div id="status-text" class="status-label">Synthesizing audio...</div>
+            </div>
+
+            <!-- Audio Player -->
+            <div id="audio-player-container" class="audio-player-box hidden">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                    <div style="font-size: 0.9rem; font-weight: 600; color: var(--primary-blue); display: flex; align-items: center; gap: 0.4rem;">
+                        <i data-lucide="volume-2" style="width: 16px; height: 16px;"></i>
+                        <span id="now-playing-title">Audio Ready</span>
                     </div>
+                    <span id="active-voice-badge" class="badge" style="background: #dbeafe; color: #1e40af; font-weight: 600;">
+                        Voice: Default
+                    </span>
+                </div>
+                <audio id="audio-player" controls preload="none">
+                    Your browser does not support the audio element.
+                </audio>
+                <div style="display: flex; gap: 0.75rem; margin-top: 0.5rem;">
+                    <button id="play-btn" class="btn btn-primary" style="flex: 1;">
+                        <i data-lucide="play" style="width: 15px; height: 15px;"></i> Play
+                    </button>
+                    <button id="download-btn" class="btn btn-secondary" style="flex: 1;">
+                        <i data-lucide="download" style="width: 15px; height: 15px;"></i> Download MP3
+                    </button>
                 </div>
             </div>
 
             <!-- Action buttons -->
-            <div class="btn-group">
-                <button id="speak-btn" class="btn btn-primary btn-block">
-                    🎤 Speak
+            <div style="display: flex; gap: 0.75rem; margin-top: 1rem;">
+                <button id="speak-btn" class="btn btn-primary" style="flex: 3;">
+                    <i data-lucide="volume-2" style="width: 16px; height: 16px;"></i> Generate Audio
                 </button>
-            </div>
-            
-            <div class="btn-group mt-2">
-                <button id="clear-btn" class="btn btn-secondary btn-block">
-                    🗑️ Clear All
+                <button id="clear-btn" class="btn btn-secondary" style="flex: 1;">
+                    <i data-lucide="rotate-ccw" style="width: 15px; height: 15px;"></i> Reset
                 </button>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Settings Tab Content -->
+<!-- AI Study Companion Tab -->
+<div id="study-tab" class="tab-content">
+    <div class="card">
+        <div class="card-header">
+            <h3>AI Study Companion</h3>
+            <span class="badge">Powered by Gemini</span>
+        </div>
+        <div class="card-body">
+            <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1.25rem;">
+                Generate chapter summaries, review notes, or consult the conversational study tutor on the active document.
+            </p>
+
+            <div style="margin-bottom: 1.5rem;">
+                <button id="generate-summary-btn" class="btn btn-primary">
+                    <i data-lucide="file-text" style="width: 16px; height: 16px;"></i> Generate Chapter Summary & Key Takeaways
+                </button>
+                <div id="summary-loader" class="hidden" style="margin-top: 0.5rem; font-size: 0.85rem; color: var(--primary-blue);">
+                    Analyzing document context...
+                </div>
+            </div>
+
+            <div id="summary-result-box" class="summary-container hidden"></div>
+
+            <hr style="border: 0; border-top: 1px solid var(--border-color); margin: 1.5rem 0;">
+
+            <!-- Tutor Q&A -->
+            <h4 style="font-size: 0.95rem; font-weight: 600; margin-bottom: 0.75rem;">Document Assistant</h4>
+            <div class="form-group">
+                <input 
+                    type="text" 
+                    id="study-question-input" 
+                    class="form-control" 
+                    placeholder="Ask a question about the active document or section..."
+                >
+            </div>
+            <button id="ask-question-btn" class="btn btn-secondary">
+                <i data-lucide="message-square" style="width: 15px; height: 15px;"></i> Ask Question
+            </button>
+            <div id="tutor-answer-box" class="tutor-answer hidden" style="margin-top: 1rem;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Settings Tab -->
 <div id="settings-tab" class="tab-content">
-    <!-- Voice Settings Card -->
     <div class="card">
         <div class="card-header">
-            <h3>🔊 Voice Settings</h3>
+            <h3>Playback & Synthesis Parameters</h3>
         </div>
         <div class="card-body">
-            <!-- Voice selection -->
-            <div class="form-group">
-                <label for="voice-select" class="form-label">Voice:</label>
-                <select id="voice-select" class="form-control">
-                    <option>Loading voices...</option>
-                </select>
-            </div>
-            
-            <!-- Speech rate -->
-            <div class="form-group">
-                <label class="form-label">Speech Speed:</label>
-                <div class="range-container">
-                    <span>Slow</span>
+            <div class="form-group" style="max-width: 400px;">
+                <label class="form-label" for="speed-slider">Speaking Rate</label>
+                <div style="display: flex; align-items: center; gap: 1rem;">
                     <input 
                         type="range" 
-                        id="rate-slider" 
-                        class="range-slider" 
-                        min="50" 
-                        max="400" 
-                        value="200"
+                        id="speed-slider" 
+                        min="0.75" 
+                        max="2.0" 
+                        step="0.05"
+                        value="1.0"
+                        style="flex: 1;"
                     >
-                    <span>Fast</span>
-                </div>
-                <div class="text-center">
-                    <span id="rate-value" class="range-value">200</span> WPM
-                </div>
-            </div>
-            
-            <!-- Volume -->
-            <div class="form-group">
-                <label class="form-label">Volume:</label>
-                <div class="range-container">
-                    <span>🔇</span>
-                    <input 
-                        type="range" 
-                        id="volume-slider" 
-                        class="range-slider" 
-                        min="0" 
-                        max="1" 
-                        step="0.1" 
-                        value="0.9"
-                    >
-                    <span>🔊</span>
-                </div>
-                <div class="text-center">
-                    <span id="volume-value" class="range-value">0.9</span>
-                </div>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Tips Card -->
-    <div class="card">
-        <div class="card-header">
-            <h3>💡 Tips</h3>
-        </div>
-        <div class="card-body">
-            <ul>
-                <li><strong>Text Length:</strong> For best results, keep text under 5,000 characters</li>
-                <li><strong>File Formats:</strong> Supports TXT, PDF, DOCX, and PPTX files</li>
-                <li><strong>Voice Speed:</strong> 200 WPM is recommended for normal listening</li>
-                <li><strong>Mobile Usage:</strong> Download audio files to listen offline</li>
-            </ul>
-        </div>
-    </div>
-</div>
-
-<!-- About Tab Content -->
-<div id="about-tab" class="tab-content">
-    <div class="card">
-        <div class="card-header">
-            <h3>ℹ️ About</h3>
-        </div>
-        <div class="card-body">
-            <h4>Text-to-Speech Automation Tool</h4>
-            <p>Convert text and documents into natural-sounding speech using this mobile-friendly web application.</p>
-            
-            <h5>Features:</h5>
-            <ul>
-                <li>📝 Direct text input</li>
-                <li>📄 Document upload (PDF, DOCX, PPTX, TXT)</li>
-                <li>🌐 Web page content extraction</li>
-                <li>🔊 Customizable voice settings</li>
-                <li>📥 Audio file download</li>
-                <li>📱 Mobile-optimized interface</li>
-            </ul>
-            
-            <h5>How to Use:</h5>
-            <ol>
-                <li>Enter text, upload a document, or provide a URL</li>
-                <li>Adjust voice settings if needed</li>
-                <li>Click "Speak" to generate speech</li>
-                <li>Download the audio file when ready</li>
-            </ol>
-            
-            <h5>Supported File Types:</h5>
-            <div class="voice-grid">
-                <div class="voice-option">
-                    <strong>📝 TXT</strong><br>
-                    Plain text files
-                </div>
-                <div class="voice-option">
-                    <strong>📄 PDF</strong><br>
-                    Document text extraction
-                </div>
-                <div class="voice-option">
-                    <strong>📊 DOCX</strong><br>
-                    Word documents
-                </div>
-                <div class="voice-option">
-                    <strong>🎯 PPTX</strong><br>
-                    PowerPoint slides
+                    <span id="speed-value" style="font-weight: 600; font-size: 0.9rem; min-width: 45px;">1.0x</span>
                 </div>
             </div>
         </div>

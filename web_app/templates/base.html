@@ -3,54 +3,61 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#007bff">
-    <meta name="description" content="Convert text and documents to speech with our mobile-friendly web app">
-    <title>{% block title %}Text-to-Speech Automation{% endblock %}</title>
+    <meta name="theme-color" content="#1d4ed8">
+    <meta name="description" content="AI Document Audio & Study Companion">
+    <title>{% block title %}AudioDoc AI — Document to Speech Studio{% endblock %}</title>
     
-    <!-- Favicon -->
-    <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%20100%20100%27%3E%3Ctext%20y%3D%27.9em%27%20font-size%3D%2790%27%3E%F0%9F%8E%A4%3C/text%3E%3C/svg%3E">
-    
-    <!-- Apple Touch Icon -->
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="TTS Tool">
-    
-    <!-- Stylesheets -->
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    
+    <!-- Lucide Clean Vector Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='3.0') }}">
     {% block extra_head %}{% endblock %}
 </head>
 <body>
-    <!-- Header -->
-    <header class="header">
-        <h1>🎤 {% block header_title %}Text-to-Speech{% endblock %}</h1>
+    <!-- Top Header Bar -->
+    <header class="app-header">
+        <div class="brand-wrapper">
+            <div class="brand-logo">
+                <i data-lucide="headphones" style="width: 20px; height: 20px;"></i>
+            </div>
+            <div>
+                <div class="brand-title">AudioDoc Studio</div>
+                <div class="brand-subtitle">Document Layout Analysis & Voice Synthesis</div>
+            </div>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center;">
+            <span class="badge" id="header-provider-badge">ElevenLabs & Gemini</span>
+        </div>
     </header>
     
-    <!-- Navigation -->
-    <nav class="nav">
-        <ul class="nav-tabs">
-            <li class="nav-tab">
-                <button data-tab="main-tab" class="active">Main</button>
-            </li>
-            <li class="nav-tab">
-                <button data-tab="settings-tab">Settings</button>
-            </li>
-            <li class="nav-tab">
-                <button data-tab="about-tab">About</button>
-            </li>
-        </ul>
+    <!-- Clean Minimalist Navigation -->
+    <nav class="nav-bar">
+        <button class="nav-tab-btn active" data-tab="main-tab">
+            <i data-lucide="book-open" style="width: 16px; height: 16px;"></i> Document Reader
+        </button>
+        <button class="nav-tab-btn" data-tab="study-tab">
+            <i data-lucide="sparkles" style="width: 16px; height: 16px;"></i> Study Companion
+        </button>
+        <button class="nav-tab-btn" data-tab="settings-tab">
+            <i data-lucide="sliders" style="width: 16px; height: 16px;"></i> Audio Settings
+        </button>
     </nav>
     
     <!-- Main Content -->
-    <div class="container">
-        <!-- Alert Container -->
+    <main class="container">
         <div id="alert-container"></div>
-        
         {% block content %}{% endblock %}
-    </div>
-    
-    <!-- JavaScript -->
-    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    </main>
+
+    <!-- Scripts -->
+    <script src="{{ url_for('static', filename='js/main.js', v='5.0') }}"></script>
+    <script>
+        // Initialize vector icons
+        document.addEventListener('DOMContentLoaded', () => {
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+        });
+    </script>
     {% block extra_scripts %}{% endblock %}
 </body>
 </html>

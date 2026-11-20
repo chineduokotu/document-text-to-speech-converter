@@ -1,103 +1,63 @@
-# Deployment Guide - Railway & Render
+# Deployment
 
-## Prerequisites
-1. GitHub account
-2. Railway account (https://railway.app) OR Render account (https://render.com)
+Use Python 3.11+ and install `requirements.txt`. Start one Waitress server process
+with `python run_webapp.py`. The process listens on `0.0.0.0:$PORT` (default 5000).
+`GET /api/health` is the health check.
 
-## Files Created for Deployment
-- `Procfile` - Tells Railway how to run the app
-- `runtime.txt` - Specifies Python version for Railway
-- `render.yaml` - Configuration for Render deployment
-- `pyproject.toml` - Python project metadata
-- `setup.py` - Python package setup
-- `start.py` - Simple start script for Render
-- `Dockerfile` - Docker configuration as backup
-- `.gitignore` - Excludes unnecessary files
-- Updated `requirements.txt` - Clean dependencies list
-- Modified `run_webapp.py` - Uses PORT environment variable
-- Renamed `main.py` to `cli_main.py` - Avoids deployment confusion
+## Docker
 
-## Option 1: Deploy to Railway
-
-### 1. Push to GitHub
-```bash
-git add .
-git commit -m "Prepare for Railway deployment"
-git push origin main
+```sh
+docker build -t audiodoc .
+docker run --rm -p 5000:5000 --env-file .env -e TTS_DATA_DIR=/data -v audiodoc-data:/data audiodoc
 ```
 
-### 2. Deploy to Railway
-1. Go to https://railway.app
-2. Click "New Project"
-3. Select "Deploy from GitHub repo"
-4. Choose your repository
-5. Railway will auto-detect Python and deploy
+The image includes eSpeak and ffmpeg. `imageio-ffmpeg` also provides a bundled
+ffmpeg executable for local installations. Do not include credentials or uploaded
+files in a build context; `.dockerignore` excludes them.
 
-### 3. Get Your URL
-After deployment, Railway will provide a URL like:
-`https://your-app-name.up.railway.app`
+## Render (Docker)
 
-## Option 2: Deploy to Render
+The supplied `render.yaml` uses the [Render Blueprint format](https://render.com/docs/blueprint-spec)
+with `runtime: docker`, Dockerfile path `./Dockerfile`, build context `.`, and
+health check `/api/health`. It does not provision a paid disk or database.
+The Docker image installs the system speech libraries as well as Python packages.
 
-### 1. Push to GitHub
-```bash
-git add .
-git commit -m "Prepare for Render deployment"
-git push origin main
-```
+For an existing Render Docker service, check Settings: the linked branch must
+contain the current code, the Dockerfile path must point to this project's
+Dockerfile, and the build context must be this project directory. Leave Docker
+Command empty to use the Dockerfile's `CMD`, or use `python run_webapp.py`.
+Keep `HOST=0.0.0.0`; Render provides `PORT` automatically.
 
-### 2. Deploy to Render
-1. Go to https://render.com
-2. Click "New" → "Web Service"
-3. Connect your GitHub repository
-4. Render will auto-detect the `render.yaml` configuration
-5. Click "Create Web Service"
+The Python version for Docker comes from `FROM python:3.11-slim`. Changing
+`PYTHON_VERSION` or `runtime.txt` cannot replace Python inside an older Docker
+image. The image build prints `python --version` and checks installed dependencies.
 
-### 3. Get Your URL
-After deployment, Render will provide a URL like:
-`https://your-app-name.onrender.com`
+If deployment logs still show Python 3.9 or `Flask==2.3.3`, Render is building an
+older revision or another Dockerfile/build context. Commit and push all updated
+source and dependency files, including new modules. Then select **Manual Deploy >
+Clear build cache & deploy** on Render and verify its deployment commit matches
+your pushed commit. Restarting a service alone reuses its current commit.
+See [Render deploy options](https://render.com/docs/deploys).
 
-## Environment Variables (Optional)
-You can add these in your deployment platform dashboard:
-- `SECRET_KEY` - For Flask sessions (generate a random string)
-- `FLASK_ENV` - Set to "production"
+## Another Python host
 
-## Troubleshooting
+For a native Python service, install `requirements.txt` and start with
+`python run_webapp.py`. Configure Python 3.11+ using the host's Python-version
+setting. Native hosts also need eSpeak for offline system speech; cloud providers
+can still be used if that system library is unavailable.
 
-### "Could not find Cargo.toml" error on Render:
-This means Render detected your project as Rust instead of Python. The `render.yaml` and `pyproject.toml` files I created should fix this.
+For persistent saved documents and audio, attach a volume and set `TTS_DATA_DIR`
+to its mount path. On an ephemeral filesystem, saved files disappear when the
+platform replaces the instance. Keep `SECRET_KEY` stable across deployments.
+Configure `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`, and `OPENAI_API_KEY` only for the
+providers you use. They are optional. No Google service-account file is required.
 
-### If deployment still fails:
-1. Check build logs in your deployment platform
-2. Ensure all dependencies are in requirements.txt
-3. Verify Python version compatibility
-4. Try redeploying after the files are committed
+Use a reverse proxy with HTTPS for access beyond a private machine/network. The
+app has browser session isolation, not account authentication or billing. The
+local bounded worker queue and SQLite store are intended for one process; a
+public multi-instance SaaS still needs account authentication, shared storage,
+a separate worker service, usage enforcement, and billing integration.
 
-### If TTS doesn't work:
-The app now includes Google Cloud Text-to-Speech integration. To enable TTS:
-
-#### Quick Setup (Free):
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create a new project or select existing
-3. Enable "Cloud Text-to-Speech API"
-4. Create a service account with "Cloud Text-to-Speech User" role
-5. Download JSON credentials
-6. Upload `google-credentials.json` to your `src/` folder
-7. Redeploy your app
-
-#### Free Tier Limits:
-- **Google Cloud TTS**: 1 million characters/month free
-- **No credit card required** for free tier
-
-#### Without Google Cloud:
-The app will still work for document processing, just without TTS functionality.
-
-### For mobile access:
-- Use the deployment URL on your mobile browser
-- Works on any device with internet connection
-
-## Cost Comparison
-- **Railway**: Generous free tier, paid plans from $5/month
-- **Render**: Free tier (750 hours/month), paid plans from $7/month
-
-Both platforms offer free tiers sufficient for testing and light usage.
+Jobs already running when the server restarts are marked interrupted. Completed
+jobs remain downloadable for the same browser session while their files remain
+on the persistent volume. Seven-day cleanup targets only registered app files.

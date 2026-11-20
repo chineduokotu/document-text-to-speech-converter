@@ -1,5 +1,5 @@
-# Use Python 3.9 slim image
-FROM python:3.9-slim
+# Python 3.11 is required by the document and AI services.
+FROM python:3.11-slim
 
 # Set working directory
 WORKDIR /app
@@ -10,11 +10,15 @@ RUN apt-get update && apt-get install -y \
     g++ \
     libasound2-dev \
     portaudio19-dev \
+    espeak-ng \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python --version \
+    && python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip check
 
 # Copy the rest of the application
 COPY . .

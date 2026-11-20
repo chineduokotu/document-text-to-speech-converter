@@ -1,333 +1,140 @@
-# Text-to-Speech Automation Tool
+# AudioDoc Studio
 
-A comprehensive Python application that converts documents and text into speech with support for multiple file formats, customizable voice settings, and both command-line and graphical interfaces.
+A Python document-to-audio reader with optional AI study tools. Upload PDF, DOCX,
+PPTX, or TXT files, choose a page, chapter, or whole document, generate an MP3,
+and study the selected text with summaries and questions.
 
-## Features
+## Run locally
 
-### 🎤 Text-to-Speech Capabilities
-- **Multiple Voice Options**: Select from available system voices
-- **Adjustable Settings**: Control speech rate (50-400 WPM), volume (0.0-1.0)
-- **Chunked Processing**: Handle large documents by breaking them into manageable chunks
-- **Audio Export**: Save speech as audio files (experimental feature)
+Requires Python 3.11 or newer.
 
-### 📄 Document Support
-- **PDF Files**: Extract and read text from PDF documents
-- **Word Documents**: Support for .docx files with text and table extraction
-- **PowerPoint Presentations**: Read text from .pptx slides
-- **Plain Text**: Support for .txt files with automatic encoding detection
-- **Web Content**: Extract and read text from web URLs
-
-### 🖥️ User Interfaces
-- **Graphical Interface**: User-friendly GUI with tabs for main controls, settings, and batch processing
-- **Command Line Interface**: Powerful CLI with extensive options for automation and scripting
-- **Batch Processing**: Process multiple files automatically
-
-### ⚙️ Configuration Management
-- **Persistent Settings**: Save and load voice preferences
-- **Multiple Profiles**: Create different configuration profiles
-- **Auto-save Preferences**: Remember your settings between sessions
-
-## Installation
-
-### Prerequisites
-- Python 3.7 or higher
-- Windows, macOS, or Linux operating system
-
-### Step 1: Clone or Download
-```bash
-# Clone the repository (if using Git)
-git clone <repository-url>
-cd text-to-speech-automation
-
-# Or download and extract the ZIP file
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe run_webapp.py
 ```
 
-### Step 2: Install Dependencies
-```bash
-# Install required packages
-pip install -r requirements.txt
+On macOS/Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe`.
+Open http://localhost:5000. `app.py` and `start.py` also launch the same application.
+Set `HOST=127.0.0.1` for access only from this computer; the default listens on
+all interfaces for use from another device on your network. Set `PORT` to change
+the port. The server uses Waitress on Windows and Linux.
+
+If the Windows `python` shortcut does not work, select an installed Python 3.11+
+interpreter in your editor or invoke its full path to create the environment.
+
+## Speech providers
+
+The voice selector controls which provider is tried first:
+
+| Selection | Fallback chain |
+| --- | --- |
+| ElevenLabs | ElevenLabs, Edge, Google TTS, offline system voice |
+| Microsoft Edge Neural | Edge, Google TTS, offline system voice |
+| Google TTS | Google TTS, offline system voice |
+| System voice | Offline system voice |
+
+Cloud speech needs internet. ElevenLabs additionally requires an API key and
+available quota. Edge and Google TTS do not require API keys. System speech needs
+a working platform speech engine (SAPI on Windows, eSpeak on Linux). Install
+`espeak-ng` on Linux; the Docker image includes it.
+
+Long selections are split into small synthesis requests, then merged into one
+MP3 using the ffmpeg executable bundled by `imageio-ffmpeg`. Offline WAV output
+is converted to a genuine MP3. Speed is supported from 0.75x to 2.0x. The player
+shows the provider and voice actually used if a fallback occurs.
+
+## Reader and study workflow
+
+1. Upload a document or paste text into the editor. Maximum upload size: 32 MB.
+2. For PDFs choose **Current page**, **Selected chapter / section**, or **Whole document**.
+   Selecting a chapter loads its entire page range. Previous/Next switches to page mode.
+3. Generate audio and use the player or Download MP3. Editing the text or changing
+   the selection clears old audio so playback stays associated with the text shown.
+4. Open Study Companion to summarize the selected text or ask questions about it.
+5. For PDFs with embedded figures, click **Describe figures in this selection**.
+   This uses your configured AI provider, adds descriptions to the reading text,
+   and saves them so the same figures are not described again on the next click.
+
+PDF chapters come from top-level bookmarks, detected academic headings, or
+four-page listening parts. Nested bookmarks remain inside their parent chapter.
+Scanned PDFs need OCR before upload; this application does not include an OCR engine.
+Figure detection currently covers embedded raster images, not every vector chart.
+
+Audio and study requests accept up to 200,000 characters. Select a smaller section
+for longer documents. Long summaries cover each chunk and combine the results;
+questions select relevant excerpts across the full selection using text matching.
+This retrieval is lexical, not an embedding/vector database.
+
+## Optional AI configuration
+
+Copy `.env.example` to `.env` only if you do not already have a `.env` file. Set
+`GEMINI_API_KEY` and/or `OPENAI_API_KEY` for summaries, questions, and figure
+narration. Set `ELEVENLABS_API_KEY` for ElevenLabs voices. Provider SDKs are included
+in `requirements.txt`. Missing AI keys leave the reader and speech fallbacks usable.
+
+`GEMINI_MODELS` is a comma-separated model fallback list; `OPENAI_MODEL` overrides
+the existing OpenAI model. Choose models available to your account. Gemini is tried
+first, then OpenAI if configured, including when Gemini fails at request time.
+
+Document excerpts/figures are sent to the AI provider when you use study tools.
+Speech text is sent to the selected cloud speech provider, or processed locally
+when System Voice is selected. Provider usage and quota depend on your account.
+
+API references: [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat),
+[Google Gen AI Python SDK](https://github.com/googleapis/python-genai).
+
+## Saved documents and jobs
+
+The default data directory is `web_app/data/`. It contains uploads, MP3s, a SQLite
+index, and a generated session secret. Override it with `TTS_DATA_DIR` to use a
+persistent volume. Set `SECRET_KEY` if you manage the session secret yourself.
+Preserve the same secret and data directory across restarts.
+
+Documents and audio are scoped to a signed browser session lasting seven days.
+Recent documents can be reopened from the reader. Completed audio survives a
+server restart. A job interrupted by a restart reports an error and can be retried.
+The queue permits two running jobs and four waiting jobs. Registered files older
+than seven days are cleaned when the home page is opened. Cleanup never scans or
+deletes arbitrary files from the old `web_app/uploads/` directory.
+
+Use one server process with this local worker queue. This is a single-server
+reader, not a completed public subscription service. `src/models.py` is a future
+account/billing schema; user sign-in, payments, and subscription enforcement are
+not connected. See `ARCHITECTURE_ROADMAP.md` for the broader product roadmap.
+
+## Desktop and command line
+
+The original interfaces remain available:
+
+```powershell
+.\.venv\Scripts\python.exe main.py --gui
+.\.venv\Scripts\python.exe main.py --text "Hello world"
+.\.venv\Scripts\python.exe cli_main.py --file examples/sample.txt
+.\.venv\Scripts\python.exe -m src.cli --help
 ```
 
-### Dependencies Installed:
-- `pyttsx3>=2.90` - Text-to-speech engine
-- `PyPDF2>=3.0.1` - PDF text extraction
-- `python-docx>=0.8.11` - Word document processing
-- `python-pptx>=0.6.21` - PowerPoint presentation processing
-- `chardet>=5.0.0` - Text encoding detection
-- `beautifulsoup4>=4.11.1` - Web content parsing
-- `requests>=2.28.1` - HTTP requests for web content
+The desktop/CLI interfaces use the original system TTS engine and support file,
+URL, batch, and voice options. The browser uses the newer multi-provider engine.
+Desktop preferences normally live under `~/.tts-automation`; override this with
+`TTS_CONFIG_DIR` if needed.
 
-## Usage
+## Package installation
 
-### Quick Start
+`pip install .` installs the services, templates, assets, and the `tts-app`,
+`tts-webapp`, and `tts-cli` commands. `setup.py` delegates to `pyproject.toml`,
+which reads the shared dependency list from `requirements.txt`.
 
-#### Using the GUI
-```bash
-python main.py --gui
+## Verification
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pytest build
+.\.venv\Scripts\python.exe -m pytest
+node --test tests/reader-ui.test.cjs
 ```
 
-#### Using the Command Line
-```bash
-# Convert text to speech
-python main.py --text "Hello, this is a test of the text-to-speech system."
-
-# Convert a PDF file to speech
-python main.py --file document.pdf
-
-# Convert a web page to speech
-python main.py --url https://example.com
-
-# Use specific voice and settings
-python main.py --file document.txt --voice 1 --rate 150 --volume 0.8
-```
-
-### Command Line Interface (CLI)
-
-The CLI provides extensive options for automation and scripting:
-
-#### Basic Usage
-```bash
-python main.py [OPTIONS]
-```
-
-#### Input Options
-```bash
---file, -f FILE         Path to document file (PDF, DOCX, PPTX, TXT)
---text, -t TEXT         Text to convert to speech
---url, -u URL          URL to read content from
---batch, -b FILES      Multiple files to process (supports wildcards)
---list-voices          List available voices and exit
-```
-
-#### Voice Settings
-```bash
---voice, -v ID         Voice ID to use (see --list-voices)
---rate, -r RATE        Speech rate in words per minute (50-400, default: 200)
---volume VOLUME        Speech volume (0.0-1.0, default: 0.9)
-```
-
-#### Processing Options
-```bash
---chunk-size SIZE      Characters per chunk for long texts (default: 1000)
---pause SECONDS        Pause between chunks in seconds (default: 0.5)
---no-wait              Don't wait for speech to complete before continuing
-```
-
-#### Output Options
-```bash
---save-audio FILE      Save speech as audio file (experimental)
---save-config          Save current settings as default
---load-config FILE     Load settings from config file
-```
-
-#### Other Options
-```bash
---quiet, -q            Suppress informational messages
---verbose              Enable verbose logging
-```
-
-### Examples
-
-#### Basic Text-to-Speech
-```bash
-# Simple text
-python main.py --text "Welcome to the text-to-speech automation tool!"
-
-# Read a text file
-python main.py --file README.txt
-
-# Read a PDF document
-python main.py --file report.pdf --rate 180
-```
-
-#### Voice and Settings
-```bash
-# List available voices
-python main.py --list-voices
-
-# Use specific voice with custom settings
-python main.py --text "Testing voice" --voice 2 --rate 150 --volume 0.7
-```
-
-#### Batch Processing
-```bash
-# Process multiple files
-python main.py --batch *.txt *.pdf
-
-# Process files with custom settings
-python main.py --batch documents/*.pdf --rate 200 --chunk-size 500
-```
-
-#### Web Content
-```bash
-# Read content from a webpage
-python main.py --url https://en.wikipedia.org/wiki/Text-to-speech
-
-# Save web content as audio
-python main.py --url https://example.com --save-audio webpage.wav
-```
-
-#### Configuration Management
-```bash
-# Save current settings
-python main.py --text "test" --voice 1 --rate 180 --save-config
-
-# Load custom settings
-python main.py --load-config my-settings.json --file document.pdf
-```
-
-### Graphical User Interface (GUI)
-
-Launch the GUI with:
-```bash
-python main.py --gui
-```
-
-#### GUI Features:
-- **Main Tab**: Text input, file selection, URL input, and basic controls
-- **Settings Tab**: Voice selection, speed/volume controls, and configuration management
-- **Batch Processing Tab**: Add multiple files and process them sequentially
-
-#### GUI Usage:
-1. **Text Input**: Type or paste text directly into the text area
-2. **File Input**: Click "Browse" to select supported document files
-3. **URL Input**: Enter a webpage URL to read its content
-4. **Settings**: Adjust voice, speed, and volume in the Settings tab
-5. **Batch Processing**: Add multiple files and process them automatically
-
-## Configuration
-
-### Configuration Files
-The application stores configuration in your user directory under `.tts-automation/`:
-
-- `default.json` - Default settings
-- `user_settings.ini` - User preferences (auto-saved)
-- Custom configuration files can be saved and loaded
-
-### Settings Structure
-```json
-{
-  "version": "1.0",
-  "settings": {
-    "voice_id": 0,
-    "rate": 200,
-    "volume": 0.9,
-    "chunk_size": 1000,
-    "pause_between_chunks": 0.5
-  },
-  "created_by": "TTS Automation Tool"
-}
-```
-
-## Supported File Formats
-
-| Format | Extension | Features |
-|--------|-----------|----------|
-| Plain Text | `.txt` | Full text with encoding detection |
-| PDF Documents | `.pdf` | Text extraction from all pages |
-| Word Documents | `.docx` | Text and table content |
-| PowerPoint | `.pptx` | Text from all slides |
-| Web Pages | URLs | Content extraction from HTML |
-
-## Troubleshooting
-
-### Common Issues
-
-#### "No module named 'pyttsx3'"
-```bash
-pip install pyttsx3
-```
-
-#### "Failed to initialize TTS engine"
-- On Linux: Install `espeak` or `festival`
-  ```bash
-  sudo apt-get install espeak espeak-data libespeak1 libespeak-dev
-  ```
-- On macOS: The system TTS should work by default
-- On Windows: SAPI should be available by default
-
-#### PDF Text Extraction Issues
-- Some PDFs with images or complex layouts may not extract text properly
-- Try using OCR tools for scanned PDFs before processing
-
-#### Audio File Saving Not Working
-- Audio file saving is experimental and may not work on all systems
-- Ensure you have proper audio drivers and permissions
-
-### Performance Tips
-
-1. **Large Documents**: Use appropriate chunk sizes (500-2000 characters)
-2. **Batch Processing**: Process files during off-hours for better performance
-3. **Web Content**: Some websites may block automated requests
-4. **Memory Usage**: Close other applications when processing large files
-
-## Project Structure
-
-```
-text-to-speech-automation/
-├── main.py                 # Main entry point
-├── requirements.txt        # Dependencies
-├── README.md              # This file
-├── src/                   # Source code
-│   ├── tts_engine.py      # Core TTS functionality
-│   ├── document_readers.py # Document format readers
-│   ├── cli.py             # Command-line interface
-│   ├── gui.py             # Graphical interface
-│   └── config_manager.py  # Configuration management
-├── docs/                  # Documentation
-└── examples/              # Example files and scripts
-```
-
-## Development
-
-### Running Tests
-```bash
-# Test the TTS engine
-python src/tts_engine.py
-
-# Test document readers
-python src/document_readers.py
-
-# Test configuration manager
-python src/config_manager.py
-```
-
-### Adding New Features
-1. Document readers can be extended in `document_readers.py`
-2. TTS settings can be modified in `tts_engine.py`
-3. GUI components are in `gui.py`
-4. CLI options are defined in `cli.py`
-
-## License
-
-This project is open source. Please check the license file for details.
-
-## Contributing
-
-Contributions are welcome! Please:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
-
-## Changelog
-
-### Version 1.0.0
-- Initial release
-- Support for PDF, DOCX, PPTX, TXT files
-- Command-line and GUI interfaces
-- Batch processing capabilities
-- Configuration management
-- Web content support
-
-## Support
-
-For issues, questions, or feature requests:
-1. Check the troubleshooting section above
-2. Review existing issues in the repository
-3. Create a new issue with detailed information
-
----
-
-**Enjoy using the Text-to-Speech Automation Tool!** 🎤📄
+Tests use generated documents, isolated storage, fake provider responses, and real
+ffmpeg conversion. They do not read your API keys or call paid services. Node.js is
+only needed for the frontend regression tests, not for running the application.
+The root `test_api_keys.py` and `test_openai_key.py` scripts are manual live service
+checks and are intentionally excluded from automated test discovery.

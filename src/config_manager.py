@@ -6,6 +6,7 @@ for the text-to-speech automation tool.
 """
 
 import json
+import os
 import configparser
 from pathlib import Path
 from typing import Dict, Any, Optional, Union
@@ -27,7 +28,7 @@ class ConfigManager:
             config_dir: Directory to store config files (default: user's home/.tts-automation)
         """
         if config_dir is None:
-            self.config_dir = Path.home() / ".tts-automation"
+            self.config_dir = Path(os.environ.get("TTS_CONFIG_DIR", str(Path.home() / ".tts-automation")))
         else:
             self.config_dir = Path(config_dir)
         

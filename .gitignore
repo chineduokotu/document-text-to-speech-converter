@@ -62,3 +62,13 @@ tmp/
 # Local development
 .env.local
 config.local.json
+
+# Private generated data
+web_app/uploads/
+web_app/data/
+web_app/audio/
+.pytest_cache/
+*.wav
+
+.preview-data/
+.test-tmp/

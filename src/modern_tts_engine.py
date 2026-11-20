@@ -1,23 +1,16 @@
-"""
-Modern Multi-Tier Text-to-Speech Engine with 2-Tier Resilient Fallback.
-
-Fallback Hierarchy:
-Tier 1: ElevenLabs API (Ultra-realistic, human-grade voice cloning)
-Tier 2 (Fallback 1): Microsoft Edge Neural TTS (Natural human voices, completely free, unlimited quota)
-Tier 3 (Fallback 2): Google TTS / pyttsx3 (System default voices)
-"""
-
+"""Speech providers with explicit selection, chunking, and resilient fallbacks."""
 import asyncio
+import math
 import os
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+import re
+import subprocess
+import sys
 import tempfile
+from pathlib import Path
+from typing import Optional
 
 
 class ModernTTSEngine:
-    """Unified multi-tier TTS adapter with automatic fallback chain."""
-
-    # Curated natural Microsoft Edge Neural voices (Free & Unlimited)
     EDGE_VOICES = [
         {"id": "en-US-GuyNeural", "name": "Guy - Natural & Conversational (Microsoft Neural)", "gender": "Male"},
         {"id": "en-US-JennyNeural", "name": "Jenny - Expressive & Friendly (Microsoft Neural)", "gender": "Female"},
@@ -28,168 +21,142 @@ class ModernTTSEngine:
         {"id": "en-AU-WilliamNeural", "name": "William - Australian Natural (Microsoft Neural)", "gender": "Male"},
     ]
 
-    def __init__(
-        self,
-        provider: str = "auto",
-        openai_api_key: Optional[str] = None,
-        elevenlabs_api_key: Optional[str] = None,
-    ):
-        self.openai_key = openai_api_key or os.getenv("OPENAI_API_KEY")
+    PROVIDERS = {"auto", "elevenlabs", "edge", "gtts", "pyttsx3"}
+
+    def __init__(self, provider="auto", openai_api_key=None, elevenlabs_api_key=None):
+        provider = (provider or "auto").lower()
+        if provider not in self.PROVIDERS:
+            raise ValueError("Unsupported speech provider")
+        self.requested_provider = provider
         self.elevenlabs_key = elevenlabs_api_key or os.getenv("ELEVENLABS_API_KEY")
-
-        if provider == "auto":
-            if self.elevenlabs_key:
-                self.provider = "elevenlabs"
-            else:
-                self.provider = "edge"
-        else:
-            self.provider = provider.lower()
-
-        self._init_clients()
-
-    def _init_clients(self):
-        self.openai_client = None
+        self.provider = ("elevenlabs" if self.elevenlabs_key else "edge") if provider == "auto" else provider
         self.elevenlabs_client = None
-
+        self.last_provider = None
+        self.last_voice = None
         if self.elevenlabs_key:
             try:
                 from elevenlabs.client import ElevenLabs
-                self.elevenlabs_client = ElevenLabs(api_key=self.elevenlabs_key)
+                self.elevenlabs_client = ElevenLabs(api_key=self.elevenlabs_key, timeout=60)
             except Exception:
                 pass
 
-        if self.openai_key:
-            try:
-                from openai import OpenAI
-                self.openai_client = OpenAI(api_key=self.openai_key)
-            except Exception:
-                pass
-
-    def get_available_voices(self) -> List[Dict[str, str]]:
-        """Returns standard voices across supported engines with ElevenLabs and Microsoft Edge."""
-        voices_out: List[Dict[str, str]] = []
-
-        # 1. ElevenLabs Voices (if key available)
+    def get_available_voices(self):
+        voices = []
         if self.elevenlabs_client:
             try:
-                voices = self.elevenlabs_client.voices.get_all()
-                premade_voices = [v for v in voices.voices if v.category == "premade"]
-                voice_list = premade_voices if premade_voices else voices.voices
-                for v in voice_list[:20]:
-                    voices_out.append({
-                        "id": v.voice_id,
-                        "name": f"{v.name} (ElevenLabs)",
-                        "provider": "elevenlabs"
-                    })
+                result = self.elevenlabs_client.voices.get_all()
+                for voice in result.voices[:20]:
+                    voices.append({"id": voice.voice_id, "name": f"{voice.name} (ElevenLabs)", "provider": "elevenlabs"})
             except Exception:
                 pass
+        voices.extend({"id": v["id"], "name": v["name"], "provider": "edge"} for v in self.EDGE_VOICES)
+        voices.append({"id": "en", "name": "Standard English (Google TTS)", "provider": "gtts"})
+        voices.append({"id": "default", "name": "System Voice (Offline)", "provider": "pyttsx3"})
+        return voices
 
-        # 2. Microsoft Edge Neural Voices (Always available, 100% Free & Unlimited)
-        for ev in self.EDGE_VOICES:
-            voices_out.append({
-                "id": ev["id"],
-                "name": ev["name"],
-                "provider": "edge"
-            })
+    @staticmethod
+    def split_text(text, limit=3000):
+        chunks = []
+        remaining = text.strip()
+        while len(remaining) > limit:
+            cut = max(remaining.rfind(". ", 0, limit) + 2, remaining.rfind("\n", 0, limit) + 1)
+            if cut < limit // 2:
+                cut = remaining.rfind(" ", 0, limit)
+            if cut <= 0:
+                cut = limit
+            chunks.append(remaining[:cut].strip())
+            remaining = remaining[cut:].strip()
+        if remaining:
+            chunks.append(remaining)
+        return chunks
 
-        # 3. Default fallback option
-        voices_out.append({
-            "id": "en",
-            "name": "Standard Default (Google TTS)",
-            "provider": "gtts"
-        })
-
-        return voices_out
-
-    def _synthesize_edge_sync(self, text: str, output_file: str | Path, voice: str, speed: float = 1.0):
-        """Helper to run edge_tts asynchronous synthesis inside synchronous call."""
+    def _synthesize_edge_sync(self, text, output_file, voice, speed=1.0):
         import edge_tts
+        rate = f"{int((speed - 1) * 100):+d}%"
+        async def run():
+            await edge_tts.Communicate(text=text, voice=voice, rate=rate).save(str(output_file))
+        asyncio.run(run())
 
-        # Map speed float to edge-tts rate format (e.g. "+10%", "-5%")
-        rate_percent = int((speed - 1.0) * 100)
-        rate_str = f"+{rate_percent}%" if rate_percent >= 0 else f"{rate_percent}%"
+    def _render_part(self, provider, text, path, voice, speed):
+        if provider == "elevenlabs":
+            if not self.elevenlabs_client:
+                raise RuntimeError("ElevenLabs is not configured")
+            selected = voice if voice and voice not in {"en", "default"} and "Neural" not in voice else "nPczCjzI2devNBz1zQrb"
+            stream = self.elevenlabs_client.text_to_speech.convert(
+                text=text, voice_id=selected, model_id="eleven_multilingual_v2",
+                output_format="mp3_44100_128",
+            )
+            with path.open("wb") as output:
+                for chunk in stream:
+                    output.write(chunk)
+            return path, selected
+        if provider == "edge":
+            selected = voice if voice and "Neural" in voice else "en-US-GuyNeural"
+            self._synthesize_edge_sync(text, path, selected, speed)
+            return path, selected
+        if provider == "gtts":
+            from gtts import gTTS
+            gTTS(text=text, lang="en", timeout=60).save(str(path))
+            return path, "English (Google TTS)"
+        wav_path = path.with_suffix(".wav")
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("offline_speech.py")), str(wav_path), str(speed)],
+            input=text.encode("utf-8"), capture_output=True, timeout=120,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        if result.returncode != 0:
+            raise RuntimeError("The system speech driver failed")
+        return wav_path, "System Voice"
 
-        async def _run():
-            communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate_str)
-            await communicate.save(str(output_file))
-
-        try:
-            # Handle event loop if already running or create new
-            asyncio.run(_run())
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(_run())
-            loop.close()
-
-    def synthesize(
-        self,
-        text: str,
-        output_file: str | Path,
-        voice: Optional[str] = None,
-        speed: float = 1.0,
-    ) -> Path:
-        """
-        Synthesizes speech with a strict 2-tier fallback hierarchy:
-        Tier 1: ElevenLabs
-        Tier 2 (Fallback 1): Microsoft Edge Neural TTS
-        Tier 3 (Fallback 2): Google TTS / pyttsx3
-        """
+    def synthesize(self, text, output_file, voice: Optional[str] = None, speed=1.0):
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Cannot synthesize empty text")
+        speed = float(speed)
+        if not math.isfinite(speed) or not 0.75 <= speed <= 2:
+            raise ValueError("Speed must be between 0.75 and 2.0")
         output_path = Path(output_file)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        if not text.strip():
-            raise ValueError("Cannot synthesize empty text.")
-
-        # ==============================================================
-        # TIER 1: ElevenLabs API
-        # ==============================================================
-        # If user picked an elevenlabs voice or default provider is elevenlabs
-        is_explicit_edge = voice and ("Neural" in voice or "edge" in voice.lower())
-        if self.elevenlabs_client and not is_explicit_edge:
+        # Never route a Google/system selection through a paid provider.
+        chain = ["elevenlabs", "edge", "gtts", "pyttsx3"]
+        selected_provider = self.provider
+        if self.requested_provider == "auto" and voice:
+            if "Neural" in voice:
+                selected_provider = "edge"
+            elif voice == "en":
+                selected_provider = "gtts"
+            elif voice == "default":
+                selected_provider = "pyttsx3"
+        start = chain.index(selected_provider)
+        errors = []
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        for provider in chain[start:]:
             try:
-                voice_id = voice if voice and len(voice) > 10 else "nPczCjzI2devNBz1zQrb"
-                audio_stream = self.elevenlabs_client.text_to_speech.convert(
-                    text=text,
-                    voice_id=voice_id,
-                    model_id="eleven_multilingual_v2",
-                )
-                with open(output_path, "wb") as f:
-                    for chunk in audio_stream:
-                        f.write(chunk)
-                print(f"[TTS] Successfully generated with ElevenLabs ({voice_id})")
-                return output_path
-            except Exception as e:
-                print(f"⚠️ [TTS Tier 1] ElevenLabs failed ({e}).\n👉 Falling back to Tier 2: Microsoft Edge Neural TTS...")
-
-        # ==============================================================
-        # TIER 2 (Fallback 1): Microsoft Edge Neural TTS (Free, Unlimited)
-        # ==============================================================
-        try:
-            # Pick requested edge voice or sensible default male/female
-            edge_voice = voice if voice and "Neural" in voice else "en-US-GuyNeural"
-            self._synthesize_edge_sync(text, output_path, voice=edge_voice, speed=speed)
-            print(f"✅ [TTS Tier 2] Successfully generated with Microsoft Edge Neural ({edge_voice})")
-            return output_path
-        except Exception as e:
-            print(f"⚠️ [TTS Tier 2] Microsoft Edge TTS failed ({e}).\n👉 Falling back to Tier 3: Standard Google TTS...")
-
-        # ==============================================================
-        # TIER 3 (Fallback 2): Google TTS (Free cloud standard)
-        # ==============================================================
-        try:
-            from gtts import gTTS
-            tts = gTTS(text=text, lang="en", slow=(speed < 0.9))
-            tts.save(str(output_path))
-            print("✅ [TTS Tier 3] Generated with Google TTS default voice")
-            return output_path
-        except Exception as e:
-            print(f"⚠️ [TTS Tier 3] Google TTS failed ({e}). Falling back to pyttsx3 offline...")
-
-        # Last resort: pyttsx3 offline system
-        import pyttsx3
-        engine = pyttsx3.init()
-        engine.setProperty("rate", int(200 * speed))
-        engine.save_to_file(text, str(output_path))
-        engine.runAndWait()
-        return output_path
+                with tempfile.TemporaryDirectory(prefix="audiodoc-") as folder:
+                    parts = []
+                    selected = None
+                    for index, chunk in enumerate(self.split_text(text)):
+                        path, selected = self._render_part(provider, chunk, Path(folder) / f"part-{index}.mp3", voice, speed)
+                        if not path.exists() or not path.stat().st_size:
+                            raise RuntimeError("Provider returned no audio")
+                        parts.append(path)
+                    if len(parts) == 1 and provider in {"edge", "elevenlabs", "gtts"} and (provider == "edge" or speed == 1):
+                        output_path.write_bytes(parts[0].read_bytes())
+                    else:
+                        manifest = Path(folder) / "parts.txt"
+                        manifest.write_text("\n".join(f"file '{part.as_posix()}'" for part in parts), encoding="utf-8")
+                        args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(manifest)]
+                        if provider in {"elevenlabs", "gtts"} and speed != 1:
+                            args += ["-af", f"atempo={speed}"]
+                        args += ["-codec:a", "libmp3lame", "-b:a", "128k", str(output_path)]
+                        result = subprocess.run(args, capture_output=True, timeout=300)
+                        if result.returncode:
+                            raise RuntimeError("Audio conversion failed")
+                    if not output_path.exists() or not output_path.stat().st_size:
+                        raise RuntimeError("Audio conversion produced no output")
+                    self.last_provider, self.last_voice = provider, selected
+                    return output_path
+            except Exception as exc:
+                errors.append(f"{provider}: {type(exc).__name__}")
+                output_path.unlink(missing_ok=True)
+        raise RuntimeError("Speech generation failed. Check provider connectivity or system speech installation. " + "; ".join(errors))

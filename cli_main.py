@@ -14,7 +14,6 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).parent / "src"))
 
 from cli import main as cli_main
-from gui import main as gui_main
 
 
 def main():
@@ -52,6 +51,7 @@ Examples:
     
     if args.gui:
         # Launch GUI
+        from gui import main as gui_main
         print("Launching Text-to-Speech GUI...")
         try:
             gui_main()

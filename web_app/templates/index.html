@@ -20,6 +20,21 @@
                 </label>
             </div>
 
+            <div class="form-group">
+                <label for="saved-document-select" class="form-label">Recent documents in this browser</label>
+                <select id="saved-document-select" class="form-control"><option value="">Select a saved document...</option></select>
+            </div>
+            <div id="reading-scope-container" class="form-group hidden">
+                <label for="reading-scope" class="form-label">Read and study</label>
+                <select id="reading-scope" class="form-control">
+                    <option value="page">Current page</option>
+                    <option value="section">Selected chapter / section</option>
+                    <option value="document">Whole document</option>
+                </select>
+                <div id="scope-description" class="text-counter"></div>
+                <button id="describe-diagrams-btn" type="button" class="btn btn-secondary btn-sm" style="margin-top: 0.5rem;">Describe figures in this selection</button>
+                <div id="diagram-status" role="status" class="text-counter"></div>
+            </div>
             <!-- PDF Chapter / Section Navigation Dropdown -->
             <div id="pdf-section-container" class="section-panel hidden">
                 <label for="section-select" class="form-label" style="font-weight: 600; color: var(--primary-blue);">
@@ -47,7 +62,7 @@
 
             <!-- Text Content Area -->
             <div class="form-group">
-                <label for="text-input" class="form-label">Active Text for Voice Synthesis</label>
+                <label for="text-input" class="form-label">Selected Text for Audio and Study</label>
                 <textarea 
                     id="text-input" 
                     class="form-control" 
@@ -78,7 +93,7 @@
                 <div class="progress-track">
                     <div id="progress-bar" class="progress-fill" style="width: 0%"></div>
                 </div>
-                <div id="status-text" class="status-label">Synthesizing audio...</div>
+                <div id="status-text" class="status-label" role="status" aria-live="polite">Synthesizing audio...</div>
             </div>
 
             <!-- Audio Player -->
@@ -123,16 +138,16 @@
     <div class="card">
         <div class="card-header">
             <h3>AI Study Companion</h3>
-            <span class="badge">Powered by Gemini</span>
+            <span class="badge">Gemini / OpenAI</span>
         </div>
         <div class="card-body">
             <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1.25rem;">
-                Generate chapter summaries, review notes, or consult the conversational study tutor on the active document.
+                Summaries and questions use the page, chapter, or whole document selected in the reader. You can also edit or paste text there.
             </p>
 
             <div style="margin-bottom: 1.5rem;">
                 <button id="generate-summary-btn" class="btn btn-primary">
-                    <i data-lucide="file-text" style="width: 16px; height: 16px;"></i> Generate Chapter Summary & Key Takeaways
+                    <i data-lucide="file-text" style="width: 16px; height: 16px;"></i> Summarize Selection & Key Takeaways
                 </button>
                 <div id="summary-loader" class="hidden" style="margin-top: 0.5rem; font-size: 0.85rem; color: var(--primary-blue);">
                     Analyzing document context...

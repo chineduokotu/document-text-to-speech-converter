@@ -12,9 +12,14 @@ from typing import List, Optional
 import logging
 
 # Import our modules
-from tts_engine import TTSEngine
-from document_readers import UniversalDocumentReader
-from config_manager import ConfigManager
+try:
+    from .tts_engine import TTSEngine
+    from .document_readers import UniversalDocumentReader
+    from .config_manager import ConfigManager
+except ImportError:  # Direct execution: python src/cli.py
+    from tts_engine import TTSEngine
+    from document_readers import UniversalDocumentReader
+    from config_manager import ConfigManager
 
 # Set up logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
@@ -368,10 +373,10 @@ Examples:
             return 1
 
 
-def main():
+def main(args=None):
     """Main entry point for the CLI."""
     cli = TTSCommandLine()
-    return cli.run()
+    return cli.run(args)
 
 
 if __name__ == "__main__":

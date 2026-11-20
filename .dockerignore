@@ -1,0 +1,16 @@
+.git
+.venv
+.env
+.env.*
+__pycache__
+.pytest_cache
+.preview-data
+.test-tmp
+web_app/data
+web_app/uploads
+web_app/audio
+tests
+test_*.mp3
+*.egg-info
+build
+dist

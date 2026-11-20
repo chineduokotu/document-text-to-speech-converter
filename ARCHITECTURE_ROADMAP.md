@@ -1,5 +1,14 @@
 # Commercial AI PDF-to-Audio Study Companion: System Architecture & Roadmap
 
+Current implementation status: the single-server reader now supports explicit
+page/chapter/document selection, chunked MP3 generation, optional figure
+narration, AI summaries and questions, SQLite document/job persistence, signed
+browser sessions, and a bounded local worker queue. Completed audio survives
+restarts; interrupted jobs can be retried. The PostgreSQL/account models remain
+unconnected. Authentication, billing, a distributed queue, cloud storage, OCR,
+and embedding-based retrieval below are future commercial milestones. See
+README.md for the current supported setup and limitations.
+
 To transform this repository into a commercial-grade, revenue-generating SaaS product (competing with products like Speechify, ElevenReader, and NotebookLM), we need to transition from basic rule-based text extraction to a **multimodal, AI-driven pipeline**.
 
 ---

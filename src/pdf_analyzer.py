@@ -12,12 +12,10 @@ Features:
 """
 
 from dataclasses import dataclass, field
-from io import BytesIO
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
-import fitz  # PyMuPDF
-from PIL import Image
+import pymupdf as fitz
 
 
 @dataclass
@@ -98,75 +96,75 @@ class IntelligentPDFAnalyzer:
         if not path.exists():
             raise FileNotFoundError(f"PDF file not found: {path}")
 
-        doc = fitz.open(str(path))
-        pages: List[DocumentPage] = []
-        total_words = 0
+        # Parse from bytes so malformed PDFs cannot retain a Windows file handle.
+        with fitz.open(stream=path.read_bytes(), filetype="pdf") as doc:
+            pages: List[DocumentPage] = []
+            total_words = 0
 
-        # Step 1: Extract all pages and visual elements
-        for page_idx in range(len(doc)):
-            page = doc[page_idx]
-            page_num = page_idx + 1
+            # Step 1: Extract all pages and visual elements
+            for page_idx in range(len(doc)):
+                page = doc[page_idx]
+                page_num = page_idx + 1
 
-            # Extract text preserving reading order
-            text_blocks = page.get_text("blocks")
-            sorted_blocks = sorted(text_blocks, key=lambda b: (b[1], b[0]))
-            page_text = "\n\n".join(
-                b[4].strip() for b in sorted_blocks if b[4].strip()
+                # Extract text preserving reading order
+                text_blocks = page.get_text("blocks")
+                sorted_blocks = sorted(text_blocks, key=lambda b: (b[1], b[0]))
+                page_text = "\n\n".join(
+                    b[4].strip() for b in sorted_blocks if b[6] == 0 and b[4].strip()
+                )
+
+                word_count = len(page_text.split())
+                total_words += word_count
+
+                # Extract visual elements
+                visual_elements: List[VisualElement] = []
+                image_list = page.get_images(full=True)
+
+                for img_index, img_info in enumerate(image_list):
+                    xref = img_info[0]
+                    base_image = doc.extract_image(xref)
+                    if not base_image:
+                        continue
+
+                    width = base_image.get("width", 0)
+                    height = base_image.get("height", 0)
+                    image_bytes = base_image.get("image", b"")
+                    image_ext = base_image.get("ext", "png")
+
+                    if width >= self.min_image_width and height >= self.min_image_height:
+                        rects = page.get_image_rects(xref)
+                        bbox = [rects[0].x0, rects[0].y0, rects[0].x1, rects[0].y1] if rects else [0, 0, width, height]
+
+                        visual_elem = VisualElement(
+                            element_id=f"p{page_num}_img{img_index + 1}",
+                            page_number=page_num,
+                            bbox=bbox,
+                            image_bytes=image_bytes,
+                            format=image_ext,
+                        )
+                        visual_elements.append(visual_elem)
+
+                doc_page = DocumentPage(
+                    page_number=page_num,
+                    text=page_text,
+                    visual_elements=visual_elements,
+                    word_count=word_count,
+                )
+                pages.append(doc_page)
+
+            # Step 2: Detect Chapters and Sections
+            sections = self._detect_sections(doc, pages)
+
+            metadata = doc.metadata or {}
+
+            return AnalyzedDocument(
+                filename=path.name,
+                total_pages=len(pages),
+                total_words=total_words,
+                pages=pages,
+                sections=sections,
+                metadata=metadata,
             )
-
-            word_count = len(page_text.split())
-            total_words += word_count
-
-            # Extract visual elements
-            visual_elements: List[VisualElement] = []
-            image_list = page.get_images(full=True)
-
-            for img_index, img_info in enumerate(image_list):
-                xref = img_info[0]
-                base_image = doc.extract_image(xref)
-                if not base_image:
-                    continue
-
-                width = base_image.get("width", 0)
-                height = base_image.get("height", 0)
-                image_bytes = base_image.get("image", b"")
-                image_ext = base_image.get("ext", "png")
-
-                if width >= self.min_image_width and height >= self.min_image_height:
-                    rects = page.get_image_rects(xref)
-                    bbox = [rects[0].x0, rects[0].y0, rects[0].x1, rects[0].y1] if rects else [0, 0, width, height]
-
-                    visual_elem = VisualElement(
-                        element_id=f"p{page_num}_img{img_index + 1}",
-                        page_number=page_num,
-                        bbox=bbox,
-                        image_bytes=image_bytes,
-                        format=image_ext,
-                    )
-                    visual_elements.append(visual_elem)
-
-            doc_page = DocumentPage(
-                page_number=page_num,
-                text=page_text,
-                visual_elements=visual_elements,
-                word_count=word_count,
-            )
-            pages.append(doc_page)
-
-        # Step 2: Detect Chapters and Sections
-        sections = self._detect_sections(doc, pages)
-
-        metadata = doc.metadata or {}
-        doc.close()
-
-        return AnalyzedDocument(
-            filename=path.name,
-            total_pages=len(pages),
-            total_words=total_words,
-            pages=pages,
-            sections=sections,
-            metadata=metadata,
-        )
 
     def _detect_sections(self, doc: fitz.Document, pages: List[DocumentPage]) -> List[DocumentSection]:
         """
@@ -180,23 +178,22 @@ class IntelligentPDFAnalyzer:
             return []
 
         # Strategy 1: Check Native PDF Bookmarks / Outline
-        toc = doc.get_toc()  # [[lvl, title, page, ...], ...]
-        if toc and len(toc) > 1:
-            sections: List[DocumentSection] = []
-            for i, item in enumerate(toc):
-                title = item[1].strip()
-                start_p = max(1, min(item[2], total_pages))
-
-                if i < len(toc) - 1:
-                    next_p = max(start_p, min(toc[i + 1][2] - 1, total_pages))
-                else:
-                    next_p = total_pages
-
-                sections.append(self._build_section(title, start_p, next_p, pages, "chapter"))
-
-            # Clean and validate sections
-            if sections:
-                return sections
+        toc = [item for item in doc.get_toc() if 1 <= item[2] <= total_pages]
+        if toc:
+            # Parent bookmarks include their nested subsections; avoid overlapping ranges.
+            level = min(item[0] for item in toc)
+            headings = {}
+            for item in toc:
+                if item[0] == level:
+                    headings.setdefault(item[2], item[1].strip())
+            starts = sorted(headings)
+            sections = []
+            if starts[0] > 1:
+                sections.append(self._build_section("Front Matter", 1, starts[0] - 1, pages, "chapter"))
+            for index, start_page in enumerate(starts):
+                end_page = starts[index + 1] - 1 if index + 1 < len(starts) else total_pages
+                sections.append(self._build_section(headings[start_page], start_page, end_page, pages, "chapter"))
+            return sections
 
         # Strategy 2: Academic & Report Heading Pattern Search
         academic_matches = []
@@ -207,11 +204,14 @@ class IntelligentPDFAnalyzer:
                 clean_line = re.sub(r'^[0-9IVX\.\s\-]+', '', clean_line).strip()
                 for heading in self.COMMON_ACADEMIC_HEADINGS:
                     if clean_line == heading or (len(clean_line) < 40 and clean_line.startswith(heading)):
-                        academic_matches.append((line.strip(), p.page_number))
+                        if not academic_matches or academic_matches[-1][1] != p.page_number:
+                            academic_matches.append((line.strip(), p.page_number))
                         break
 
         if len(academic_matches) >= 2:
             sections = []
+            if academic_matches[0][1] > 1:
+                sections.append(self._build_section("Front Matter", 1, academic_matches[0][1] - 1, pages, "academic_section"))
             for i, (head_title, start_p) in enumerate(academic_matches):
                 if i < len(academic_matches) - 1:
                     next_p = max(start_p, academic_matches[i + 1][1] - 1)

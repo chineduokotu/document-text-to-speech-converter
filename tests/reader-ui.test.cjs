@@ -20,6 +20,7 @@ function setup() {
                 appendChild(child) { this.children.push(child); },
                 replaceChildren() { this.children = []; },
                 pause() {}, load() {}, play() { return Promise.resolve(); },
+                setAttribute(name, value) { this[name] = value; },
                 removeAttribute(name) { delete this[name]; }, addEventListener() {},
             };
             elements.set(id, item);
@@ -50,6 +51,33 @@ function setup() {
     context.fixture = doc;
     return { context, element, run: code => vm.runInContext(code, context), timers };
 }
+
+test('loading feedback works with an older page missing the loading element', async () => {
+    const { context, run, element } = setup();
+    let indicator = null;
+    let insertions = 0;
+    context.document.getElementById = id => id === 'document-loading' ? indicator : element(id);
+    element('file-input-button').insertAdjacentElement = (position, node) => {
+        assert.equal(position, 'afterend');
+        indicator = node;
+        insertions++;
+    };
+    assert.doesNotThrow(() => run('resetReader()'));
+    let respond;
+    context.fetch = () => new Promise(resolve => { respond = resolve; });
+    const pending = run('handleFileUpload({name: "sample.pdf"})');
+    assert(indicator);
+    assert.equal(indicator.classList.contains('hidden'), false);
+    assert.match(indicator.children[0].textContent, /This may take a while/);
+    assert.equal(indicator.children[1]['aria-labelledby'], 'document-loading-message');
+    context.fetch = async () => ({ ok: true, json: async () => ({ documents: [] }) });
+    respond({ ok: true, json: async () => context.fixture });
+    await pending;
+    assert.equal(indicator.classList.contains('hidden'), true);
+    assert.equal(element('text-input').value, 'Page 1 text');
+    run('setDocumentLoading(true); setDocumentLoading(false)');
+    assert.equal(insertions, 1);
+});
 
 test('page, chapter, and document scope contain the intended text', () => {
     const { run, element } = setup();
@@ -93,6 +121,38 @@ test('old speech response cannot resurrect audio after reset', async () => {
     assert.equal(run('currentTaskId'), null);
     assert(element('audio-player-container').classList.contains('hidden'));
 });
+
+for (const scope of ['document', 'page']) {
+    test(`${scope} audio shows the wait message immediately and keeps it with reported progress`, async () => {
+        const { context, run, element, timers } = setup();
+        run('setDocument(fixture)');
+        element('reading-scope').value = scope;
+        run('displaySelection()');
+        const selectedText = element('text-input').value;
+        const message = scope === 'document'
+            ? 'Loading the full document. This may take a while...'
+            : 'Generating audio. This may take a while...';
+        let respond;
+        let request;
+        context.fetch = (url, options) => {
+            request = JSON.parse(options.body);
+            return new Promise(resolve => { respond = resolve; });
+        };
+        const pending = run('generateAudio()');
+        assert.equal(element('progress-container').classList.contains('hidden'), false);
+        assert.equal(element('status-text').textContent, message);
+        assert.equal(request.text, selectedText);
+        context.fetch = async () => ({ ok: true, json: async () => ({ status: 'processing', progress: 40 }) });
+        respond({ ok: true, json: async () => ({ task_id: 'job' }) });
+        await pending;
+        assert.equal(element('status-text').textContent, `${message} (40%)`);
+        assert.equal(element('progress-bar').style.width, '40%');
+        context.fetch = async () => ({ ok: true, json: async () => ({ status: 'completed', progress: 100 }) });
+        await [...timers.values()][0]();
+        assert.equal(element('progress-container').classList.contains('hidden'), true);
+        assert.equal(element('audio-player').src, '/api/stream/job');
+    });
+}
 
 test('completed playback displays actual fallback provider and voice', async () => {
     const { context, run, element } = setup();

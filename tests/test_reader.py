@@ -123,5 +123,8 @@ def test_cleanup_does_not_delete_unregistered_files(web, tmp_path):
 def test_home_template_contains_new_controls(client):
     response = client.get("/")
     assert response.status_code == 200
-    for control in (b'reading-scope', b'section-select', b'describe-diagrams-btn', b'saved-document-select'):
+    for control in (b'reading-scope', b'section-select', b'describe-diagrams-btn', b'saved-document-select',
+                    b'document-loading', b'document-loading-message'):
         assert control in response.data
+    assert b'Loading the full document. This may take a while...' in response.data
+    assert b'js/main.js?v=6.3' in response.data

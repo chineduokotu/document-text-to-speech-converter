@@ -330,6 +330,23 @@ textarea.form-control {
 }
 
 /* Progress bar */
+.document-loading {
+    margin: 1rem 0;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-md);
+    background: var(--primary-blue-light);
+    color: var(--primary-blue);
+    font-size: 0.9rem;
+}
+
+.document-loading progress {
+    display: block;
+    width: 100%;
+    height: 8px;
+    margin-top: 0.5rem;
+    accent-color: var(--primary-blue);
+}
+
 .progress-container {
     margin: 1rem 0;
 }

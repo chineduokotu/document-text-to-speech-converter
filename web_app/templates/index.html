@@ -20,6 +20,11 @@
                 </label>
             </div>
 
+            <div id="document-loading" class="document-loading hidden" role="status" aria-live="polite">
+                <div id="document-loading-message">Loading the full document. This may take a while...</div>
+                <progress aria-labelledby="document-loading-message"></progress>
+            </div>
+
             <div class="form-group">
                 <label for="saved-document-select" class="form-label">Recent documents in this browser</label>
                 <select id="saved-document-select" class="form-control"><option value="">Select a saved document...</option></select>

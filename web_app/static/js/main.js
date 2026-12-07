@@ -11,6 +11,28 @@ const $ = id => document.getElementById(id);
 
 function refreshIcons() { if (window.lucide) window.lucide.createIcons(); }
 function setHidden(id, hidden) { $(id).classList.toggle('hidden', hidden); }
+function setDocumentLoading(loading) {
+    let indicator = $('document-loading');
+    // An already-running server can still serve the older cached template.
+    if (!indicator && loading) {
+        const uploadZone = $('file-input-button');
+        if (!uploadZone) return;
+        indicator = document.createElement('div');
+        indicator.id = 'document-loading';
+        indicator.className = 'document-loading';
+        indicator.setAttribute('role', 'status');
+        indicator.setAttribute('aria-live', 'polite');
+        const message = document.createElement('div');
+        message.id = 'document-loading-message';
+        message.textContent = 'Loading the full document. This may take a while...';
+        const progress = document.createElement('progress');
+        progress.setAttribute('aria-labelledby', message.id);
+        indicator.appendChild(message);
+        indicator.appendChild(progress);
+        uploadZone.insertAdjacentElement('afterend', indicator);
+    }
+    if (indicator) indicator.classList.toggle('hidden', !loading);
+}
 function remember(key, value) { try { localStorage.setItem(key, value); } catch (_) { /* Private browsing */ } }
 function recalled(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 async function api(url, options = {}) {
@@ -126,6 +148,7 @@ async function handleFileUpload(file) {
     invalidateAudio();
     invalidateStudy();
     $('file-info').textContent = `Uploading and analyzing ${file.name}...`;
+    setDocumentLoading(true);
     const form = new FormData();
     form.append('file', file);
     try {
@@ -135,6 +158,8 @@ async function handleFileUpload(file) {
         await loadSavedDocuments();
     } catch (error) {
         if (version === uploadVersion) $('file-info').textContent = error.message;
+    } finally {
+        if (version === uploadVersion) setDocumentLoading(false);
     }
 }
 async function loadVoices() {
@@ -168,9 +193,12 @@ async function generateAudio() {
     const version = audioVersion;
     const option = $('voice-select').selectedOptions[0];
     const label = option?.textContent || 'Automatic voice';
+    const loadingMessage = currentDoc?.is_pdf && $('reading-scope').value === 'document'
+        ? 'Loading the full document. This may take a while...'
+        : 'Generating audio. This may take a while...';
     $('speak-btn').disabled = true;
     setHidden('progress-container', false);
-    $('status-text').textContent = 'Generating audio...';
+    $('status-text').textContent = loadingMessage;
     $('progress-bar').style.width = '10%';
     try {
         const data = await post('/api/speak', { text, voice: option?.value || '', provider: option?.dataset.provider || 'auto', speed: Number($('speed-slider').value) });
@@ -182,7 +210,9 @@ async function generateAudio() {
             try {
                 const status = await api(`/api/status/${data.task_id}`);
                 if (version !== audioVersion) return;
-                $('progress-bar').style.width = `${status.progress || 10}%`;
+                const progress = status.progress || 10;
+                $('progress-bar').style.width = `${progress}%`;
+                $('status-text').textContent = `${loadingMessage} (${progress}%)`;
                 if (status.status === 'completed') {
                     $('speak-btn').disabled = false;
                     setHidden('progress-container', true);
@@ -207,6 +237,7 @@ async function generateAudio() {
 }
 function resetReader() {
     uploadVersion++;
+    setDocumentLoading(false);
     invalidateAudio();
     invalidateStudy();
     currentDoc = null;
@@ -316,8 +347,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const id = $('saved-document-select').value;
         if (!id) return;
         const version = ++uploadVersion;
+        setDocumentLoading(true);
         try { const data = await api(`/api/documents/${id}`); if (version === uploadVersion) setDocument(data); }
         catch (error) { if (version === uploadVersion) $('file-info').textContent = error.message; }
+        finally { if (version === uploadVersion) setDocumentLoading(false); }
     };
     initStudyCompanion();
     loadVoices();
@@ -325,7 +358,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const saved = recalled('audiodoc-document');
     if (saved) {
         const version = uploadVersion;
-        api(`/api/documents/${saved}`).then(data => { if (version === uploadVersion && !$('text-input').value) setDocument(data); }).catch(() => remember('audiodoc-document', ''));
+        setDocumentLoading(true);
+        api(`/api/documents/${saved}`).then(data => { if (version === uploadVersion && !$('text-input').value) setDocument(data); }).catch(() => remember('audiodoc-document', ''))
+            .finally(() => { if (version === uploadVersion) setDocumentLoading(false); });
     }
     refreshIcons();
 });

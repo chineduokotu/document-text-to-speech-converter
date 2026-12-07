@@ -127,4 +127,4 @@ def test_home_template_contains_new_controls(client):
                     b'document-loading', b'document-loading-message'):
         assert control in response.data
     assert b'Loading the full document. This may take a while...' in response.data
-    assert b'js/main.js?v=6.3' in response.data
+    assert b'js/main.js?v=6.5' in response.data

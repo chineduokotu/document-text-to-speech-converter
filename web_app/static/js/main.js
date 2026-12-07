@@ -37,7 +37,15 @@ function remember(key, value) { try { localStorage.setItem(key, value); } catch 
 function recalled(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 async function api(url, options = {}) {
     const response = await fetch(url, options);
-    const data = await response.json();
+    let data;
+    try {
+        data = await response.json();
+    } catch (_) {
+        const message = response.ok
+            ? 'The server returned an unexpected response'
+            : 'The server could not complete this request';
+        throw new Error(`${message} (HTTP ${response.status}). Please try again shortly.`);
+    }
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
     return data;
 }
@@ -201,7 +209,15 @@ async function generateAudio() {
     $('status-text').textContent = loadingMessage;
     $('progress-bar').style.width = '10%';
     try {
-        const data = await post('/api/speak', { text, voice: option?.value || '', provider: option?.dataset.provider || 'auto', speed: Number($('speed-slider').value) });
+        const speechRequest = { text, voice: option?.value || '', provider: option?.dataset.provider || 'auto', speed: Number($('speed-slider').value) };
+        if (currentDoc?.is_pdf && $('reading-scope').value === 'document') {
+            const documentText = currentDoc.pages.map(p => `[Page ${p.page_number}]\n${p.text}`).join('\n\n').trim();
+            if (text === documentText) {
+                delete speechRequest.text;
+                speechRequest.doc_id = currentDoc.doc_id;
+            }
+        }
+        const data = await post('/api/speak', speechRequest);
         if (version !== audioVersion) return;
         currentTaskId = data.task_id;
         const deadline = Date.now() + 15 * 60 * 1000;

@@ -141,7 +141,13 @@ for (const scope of ['document', 'page']) {
         const pending = run('generateAudio()');
         assert.equal(element('progress-container').classList.contains('hidden'), false);
         assert.equal(element('status-text').textContent, message);
-        assert.equal(request.text, selectedText);
+        if (scope === 'document') {
+            assert.equal(request.doc_id, 'sample');
+            assert.equal('text' in request, false);
+        } else {
+            assert.equal(request.text, selectedText);
+            assert.equal('doc_id' in request, false);
+        }
         context.fetch = async () => ({ ok: true, json: async () => ({ status: 'processing', progress: 40 }) });
         respond({ ok: true, json: async () => ({ task_id: 'job' }) });
         await pending;
@@ -153,6 +159,25 @@ for (const scope of ['document', 'page']) {
         assert.equal(element('audio-player').src, '/api/stream/job');
     });
 }
+
+test('edited whole-document text is sent exactly as entered', async () => {
+    const { context, run, element } = setup();
+    run('setDocument(fixture)');
+    element('reading-scope').value = 'document';
+    run('displaySelection()');
+    element('text-input').value += '\nMy additional notes';
+    let request;
+    context.fetch = async (url, options) => {
+        if (url === '/api/speak') {
+            request = JSON.parse(options.body);
+            return { ok: true, json: async () => ({ task_id: 'job' }) };
+        }
+        return { ok: true, json: async () => ({ status: 'completed', progress: 100 }) };
+    };
+    await run('generateAudio()');
+    assert.equal(request.text, element('text-input').value);
+    assert.equal('doc_id' in request, false);
+});
 
 test('completed playback displays actual fallback provider and voice', async () => {
     const { context, run, element } = setup();
@@ -175,6 +200,34 @@ test('missing job gives a visible error and stops polling', async () => {
     assert.equal(element('status-text').textContent, 'Audio job not found');
     assert.equal(element('speak-btn').disabled, false);
     assert.equal(timers.size, 0);
+});
+
+for (const stage of ['start', 'status']) {
+    test(`HTML production error during audio ${stage} displays a readable error`, async () => {
+        const { context, run, element, timers } = setup();
+        element('text-input').value = 'Read this';
+        context.fetch = async url => {
+            if (stage === 'status' && url === '/api/speak') {
+                return { ok: true, json: async () => ({ task_id: 'job' }) };
+            }
+            return { ok: false, status: 502,
+                json: async () => JSON.parse('<!DOCTYPE html><html>Bad Gateway</html>') };
+        };
+        await run('generateAudio()');
+        assert.equal(element('status-text').textContent,
+            'The server could not complete this request (HTTP 502). Please try again shortly.');
+        assert.equal(element('speak-btn').disabled, false);
+        assert.equal(element('progress-container').classList.contains('hidden'), false);
+        assert.equal(timers.size, 0);
+    });
+}
+
+test('HTML returned with a success status is also handled safely', async () => {
+    const { context, run } = setup();
+    context.fetch = async () => ({ ok: true, status: 200,
+        json: async () => JSON.parse('<!DOCTYPE html><html>Service page</html>') });
+    await assert.rejects(run("api('/api/voices')"),
+        /The server returned an unexpected response \(HTTP 200\)/);
 });
 
 test('summary request includes the complete selected chapter', async () => {

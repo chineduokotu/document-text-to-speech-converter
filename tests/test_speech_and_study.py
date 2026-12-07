@@ -39,6 +39,48 @@ def test_speech_job_stream_download_and_isolation(client, web, monkeypatch):
     assert web.app.test_client().get(f"/api/status/{task}").status_code == 404
 
 
+def test_whole_pdf_speech_uses_complete_stored_text_and_small_request(client, web, monkeypatch):
+    doc_id = client.post("/api/upload", data={"file": (io.BytesIO(pdf_bytes()), "whole.pdf")}).json["doc_id"]
+    # Build a long PDF record using the owner already assigned by the upload.
+    record_id, owner, doc, created = web.store.records("document")[0]
+    doc["pages"][0]["text"] = "Study material. " * 4000
+    doc["pages"][-1]["visual_elements"] = [{"ai_narration": "Final figure description"}]
+    web.store.put("document", record_id, owner, doc, created)
+    expected = client.get(f"/api/documents/{doc_id}").json["text"]
+    assert len(expected) > 63877
+    calls = []
+    def synthesize(engine, text, output, voice=None, speed=1):
+        calls.append((text, voice, speed))
+        Path(output).write_bytes(b"ID3-test-audio")
+        engine.last_provider, engine.last_voice = "edge", voice
+    monkeypatch.setattr(ModernTTSEngine, "synthesize", synthesize)
+    response = client.post("/api/speak", json={"doc_id": doc_id, "provider": "edge",
+        "voice": "en-US-GuyNeural", "speed": 1.25})
+    assert response.status_code == 200
+    assert int(response.request.content_length) < 200
+    assert calls == [(expected, "en-US-GuyNeural", 1.25)]
+    assert client.get(f"/api/status/{response.json['task_id']}").json["status"] == "completed"
+    assert "Page 6 contains" in calls[0][0]
+    assert "Final figure description" in calls[0][0]
+    assert web.app.test_client().post("/api/speak", json={"doc_id": doc_id}).status_code == 404
+
+
+def test_document_reference_preserves_text_limit_and_explicit_text(client, web, monkeypatch):
+    uploaded = client.post("/api/upload", data={"file": (io.BytesIO(pdf_bytes()), "whole.pdf")}).json
+    record_id, owner, doc, created = web.store.records("document")[0]
+    doc["pages"][0]["text"] = "x" * 200001
+    web.store.put("document", record_id, owner, doc, created)
+    assert client.post("/api/speak", json={"doc_id": uploaded["doc_id"]}).status_code == 400
+    calls = []
+    def synthesize(engine, text, output, **kwargs):
+        calls.append(text)
+        Path(output).write_bytes(b"ID3-test-audio")
+    monkeypatch.setattr(ModernTTSEngine, "synthesize", synthesize)
+    assert client.post("/api/speak", json={"doc_id": uploaded["doc_id"], "text": "My edits"}).status_code == 200
+    assert calls == ["My edits"]
+    assert client.post("/api/speak", json={"doc_id": "missing"}).status_code == 404
+
+
 def test_speech_failure_is_reported_and_cleans_output(client, web, monkeypatch):
     def fail(engine, text, output, **kwargs):
         Path(output).write_bytes(b"partial")

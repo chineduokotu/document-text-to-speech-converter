@@ -152,7 +152,16 @@ def get_voices():
 @app.route("/api/speak", methods=["POST"])
 def speak_text():
     data = json_body()
-    text = string_value(data, "text")
+    if "text" not in data and "doc_id" in data:
+        doc_id = string_value(data, "doc_id", limit=100)
+        doc = store.get("document", doc_id, owner_id())
+        if not doc:
+            return jsonify(error="Document not found. Upload it again."), 404
+        if not doc.get("is_pdf"):
+            raise ValueError("Select a PDF document")
+        text = string_value(public_document(doc_id, doc), "text")
+    else:
+        text = string_value(data, "text")
     voice = string_value({"voice": data.get("voice") or ""}, "voice", limit=200) or None
     provider = string_value({"provider": data.get("provider") or "auto"}, "provider", "auto", 30)
     if not text:

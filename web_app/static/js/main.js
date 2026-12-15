@@ -220,15 +220,14 @@ async function generateAudio() {
         const data = await post('/api/speak', speechRequest);
         if (version !== audioVersion) return;
         currentTaskId = data.task_id;
-        const deadline = Date.now() + 15 * 60 * 1000;
         async function poll() {
             if (version !== audioVersion) return;
             try {
                 const status = await api(`/api/status/${data.task_id}`);
                 if (version !== audioVersion) return;
-                const progress = status.progress || 10;
+                const progress = status.progress ?? 10;
                 $('progress-bar').style.width = `${progress}%`;
-                $('status-text').textContent = `${loadingMessage} (${progress}%)`;
+                $('status-text').textContent = `${loadingMessage} (${progress}%)${status.message ? ` ${status.message}` : ''}`;
                 if (status.status === 'completed') {
                     $('speak-btn').disabled = false;
                     setHidden('progress-container', true);
@@ -241,10 +240,8 @@ async function generateAudio() {
                     $('audio-player').play().catch(() => { /* Browser requires a user gesture; Play stays available. */ });
                 } else if (status.status === 'error') {
                     audioError(status.error || 'Speech generation failed', version);
-                } else if (Date.now() >= deadline) {
-                    audioError('This job is taking longer than expected. Try a smaller selection.', version);
                 } else {
-                    pollingInterval = setTimeout(poll, 800);
+                    pollingInterval = setTimeout(poll, 1000);
                 }
             } catch (error) { audioError(error.message, version); }
         }

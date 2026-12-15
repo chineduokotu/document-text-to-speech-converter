@@ -108,7 +108,7 @@ class ModernTTSEngine:
             raise RuntimeError("The system speech driver failed")
         return wav_path, "System Voice"
 
-    def synthesize(self, text, output_file, voice: Optional[str] = None, speed=1.0):
+    def synthesize(self, text, output_file, voice: Optional[str] = None, speed=1.0, progress_callback=None):
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Cannot synthesize empty text")
         speed = float(speed)
@@ -116,6 +116,7 @@ class ModernTTSEngine:
             raise ValueError("Speed must be between 0.75 and 2.0")
         output_path = Path(output_file)
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        chunks = self.split_text(text)
         # Never route a Google/system selection through a paid provider.
         chain = ["elevenlabs", "edge", "gtts", "pyttsx3"]
         selected_provider = self.provider
@@ -135,11 +136,13 @@ class ModernTTSEngine:
                 with tempfile.TemporaryDirectory(prefix="audiodoc-") as folder:
                     parts = []
                     selected = None
-                    for index, chunk in enumerate(self.split_text(text)):
+                    for index, chunk in enumerate(chunks):
                         path, selected = self._render_part(provider, chunk, Path(folder) / f"part-{index}.mp3", voice, speed)
                         if not path.exists() or not path.stat().st_size:
                             raise RuntimeError("Provider returned no audio")
                         parts.append(path)
+                        if progress_callback:
+                            progress_callback(index + 1, len(chunks), provider)
                     if len(parts) == 1 and provider in {"edge", "elevenlabs", "gtts"} and (provider == "edge" or speed == 1):
                         output_path.write_bytes(parts[0].read_bytes())
                     else:

@@ -179,18 +179,31 @@ def speak_text():
     task_id, owner = str(uuid.uuid4()), owner_id()
     created = time.time()
     output = AUDIO_DIR / f"{task_id}.mp3"
-    job = {"status": "processing", "progress": 10, "file_path": str(output), "filename": "speech.mp3"}
+    job = {"status": "processing", "progress": 10, "message": "Waiting to start",
+           "file_path": str(output), "filename": "speech.mp3"}
     try:
         store.put("job", task_id, owner, job, created)
         def process_speech():
             try:
                 active_engine = ModernTTSEngine(provider=provider)
-                job["progress"] = 40
+                job.update(progress=15, message="Preparing speech synthesis")
                 store.put("job", task_id, owner, job, created)
-                active_engine.synthesize(text, output, voice=voice, speed=speed)
+
+                def report_progress(completed, total, active_provider):
+                    progress = 20 + int(70 * completed / total)
+                    job.update(
+                        progress=max(job["progress"], progress),
+                        message=f"Generating audio with {active_provider} (chunk {completed} of {total})",
+                    )
+                    store.put("job", task_id, owner, job, created)
+
+                active_engine.synthesize(
+                    text, output, voice=voice, speed=speed, progress_callback=report_progress
+                )
                 if not output.exists() or not output.stat().st_size:
                     raise RuntimeError("No audio was produced. Please try another voice.")
-                job.update(status="completed", progress=100, provider=active_engine.last_provider, voice=active_engine.last_voice)
+                job.update(status="completed", progress=100, message="Audio is ready",
+                           provider=active_engine.last_provider, voice=active_engine.last_voice)
             except Exception as exc:
                 output.unlink(missing_ok=True)
                 job.update(status="error", error=str(exc))

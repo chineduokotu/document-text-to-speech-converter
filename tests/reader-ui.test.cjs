@@ -202,6 +202,30 @@ test('missing job gives a visible error and stops polling', async () => {
     assert.equal(timers.size, 0);
 });
 
+test('long-running speech keeps polling after 15 minutes', async () => {
+    const { context, run, element, timers } = setup();
+    let now = 0;
+    context.Date = { now: () => now };
+    element('text-input').value = 'Read this';
+    let statusCalls = 0;
+    context.fetch = async url => ({ ok: true, json: async () => {
+        if (url === '/api/speak') return { task_id: 'long-job' };
+        statusCalls++;
+        return { status: 'processing', progress: 65, message: 'Generating audio (chunk 13 of 22)' };
+    } });
+
+    await run('generateAudio()');
+    now = 16 * 60 * 1000;
+    const [timerId, poll] = [...timers.entries()][0];
+    timers.delete(timerId);
+    await poll();
+
+    assert.equal(statusCalls, 2);
+    assert.match(element('status-text').textContent, /chunk 13 of 22/);
+    assert.equal(element('speak-btn').disabled, true);
+    assert.equal(timers.size, 1);
+});
+
 for (const stage of ['start', 'status']) {
     test(`HTML production error during audio ${stage} displays a readable error`, async () => {
         const { context, run, element, timers } = setup();

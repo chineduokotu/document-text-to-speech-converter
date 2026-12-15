@@ -19,7 +19,9 @@ def test_invalid_speech_requests(client, payload):
 
 
 def test_speech_job_stream_download_and_isolation(client, web, monkeypatch):
-    def synthesize(engine, text, output, voice=None, speed=1):
+    def synthesize(engine, text, output, voice=None, speed=1, progress_callback=None):
+        if progress_callback:
+            progress_callback(1, 2, "edge")
         Path(output).write_bytes(b"ID3-test-audio")
         engine.last_provider, engine.last_voice = "edge", "Jenny"
     monkeypatch.setattr(ModernTTSEngine, "synthesize", synthesize)
@@ -28,6 +30,8 @@ def test_speech_job_stream_download_and_isolation(client, web, monkeypatch):
     task = response.json["task_id"]
     status = client.get(f"/api/status/{task}")
     assert status.json["status"] == "completed"
+    assert status.json["progress"] == 100
+    assert status.json["message"] == "Audio is ready"
     assert status.json["provider"] == "edge"
     assert "file_path" not in status.json
     for route in ("stream", "download"):
@@ -49,7 +53,7 @@ def test_whole_pdf_speech_uses_complete_stored_text_and_small_request(client, we
     expected = client.get(f"/api/documents/{doc_id}").json["text"]
     assert len(expected) > 63877
     calls = []
-    def synthesize(engine, text, output, voice=None, speed=1):
+    def synthesize(engine, text, output, voice=None, speed=1, progress_callback=None):
         calls.append((text, voice, speed))
         Path(output).write_bytes(b"ID3-test-audio")
         engine.last_provider, engine.last_voice = "edge", voice
@@ -140,6 +144,31 @@ def test_long_speech_splits_without_losing_text():
     assert len(parts) > 1
     assert all(len(part) <= 3000 for part in parts)
     assert " ".join(" ".join(parts).split()) == " ".join(text.split())
+
+
+def test_speech_reports_progress_for_each_chunk(tmp_path, monkeypatch):
+    engine = ModernTTSEngine(provider="edge")
+    rendered = []
+    reported = []
+
+    def render(provider, text, path, voice, speed):
+        rendered.append(text)
+        path.write_bytes(b"ID3-audio")
+        return path, voice
+
+    monkeypatch.setattr(engine, "_render_part", render)
+    def convert(args, **kwargs):
+        Path(args[-1]).write_bytes(b"ID3-converted")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr("src.modern_tts_engine.subprocess.run", convert)
+    engine.synthesize(
+        "A sentence. " * 600,
+        tmp_path / "out.mp3",
+        progress_callback=lambda completed, total, provider: reported.append((completed, total, provider)),
+    )
+
+    assert len(rendered) > 1
+    assert reported == [(index, len(rendered), "edge") for index in range(1, len(rendered) + 1)]
 
 
 def test_system_speech_uses_isolated_process(tmp_path, monkeypatch):
